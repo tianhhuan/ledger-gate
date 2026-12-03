@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import { ledger } from '@/api/ledger'
+import type { Query } from '@/api/types'
+import { actions, fieldClass, idOf, localTime } from '@/lib/admin'
+import { usePermission } from '@/composables/usePermission'
+import Input from '@/components/ui/input/Input.vue'
+import DataTable from '@/components/shared/DataTable.vue'
+import FilterBar from '@/components/shared/FilterBar.vue'
+import LoadError from '@/components/shared/LoadError.vue'
+import TablePager from '@/components/shared/TablePager.vue'
+import LedgerDialog from './LedgerDialog.vue'
+import { badge, column, display, idempotencyKey, label, optional, permissions as p, useLedgerPage } from './shared'
+import type { Assets, Hold } from './shared'
+
+const props = defineProps<{ assets: Assets; assetsPending?: boolean }>()
+const { can } = usePermission()
+const statuses = ['OPEN', 'SETTLED', 'VOIDED', 'EXPIRED']
+const initial = () => ({ ledgerCode: '', status: '', bizRefId: '' })
+const filters = reactive(initial())
+const table = useLedgerPage<Query<'listLedgerHolds'>, Hold>(ledger.holds, () => can(p.holds))
+const { data, pending, error, pager } = table
+function apply() {
+  table.apply({ ledgerCode: optional(filters.ledgerCode), status: optional(filters.status), bizRefId: optional(filters.bizRefId) })
+}
+function reset() {
+  Object.assign(filters, initial())
+  table.apply()
+}
+
+const releasing = ref(false)
+const target = ref<Hold>()
+const memo = ref('')
+let key: string
+function openRelease(row: Hold) {
+  target.value = row
+  memo.value = ''
+  key = idempotencyKey()
+  releasing.value = true
+}
+async function release() {
+  if (!target.value || !memo.value.trim()) return false
+  await ledger.release(target.value, { idempotencyKey: key, memo: memo.value.trim() })
+  table.refresh()
+}
+const columns = computed(() => [
+  column<Hold>('id', '预占单号', row => row.id),
+  column<Hold>('ledgerCode', '账套', row => row.ledgerCode),
+  column<Hold>('accountId', '账户编号', row => row.accountId),
+  column<Hold>('assetCode', '资产', row => row.assetCode),
+  column<Hold>('status', '状态', row => badge(row.status)),
+  column<Hold>('bizRefId', '业务单号', row => row.bizRefId ?? '—'),
+  column<Hold>('holdAmount', '预占额', row => display(props.assets, row.assetCode, row.holdAmount)),
+  column<Hold>('settledAmount', '实结额', row => display(props.assets, row.assetCode, row.settledAmount)),
+  column<Hold>('expiresAt', '过期时间', row => localTime(row.expiresAt)),
+  column<Hold>('settleTxId', '关联凭证', row => row.settleTxId ?? '—'),
+  ...(can(p.release) ? [actions<Hold>(row => row.status === 'OPEN' ? [
+    { label: '手动释放', destructive: true, run: () => openRelease(row) },
+  ] : [])] : []),
+])
+</script>
+
+<template>
+  <div class="space-y-3">
+    <FilterBar :busy="pending" @apply="apply" @reset="reset">
+      <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="w-36" />
+      <select v-model="filters.status" :class="fieldClass" aria-label="状态">
+        <option value="">全部状态</option><option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option>
+      </select>
+      <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="w-40" />
+    </FilterBar>
+    <LoadError :message="error" :retry="table.refresh" />
+    <DataTable :data="data?.items ?? []" :columns="columns" :get-row-id="idOf" :loading="pending" label="预占冻结">
+      <template #footer><TablePager v-bind="pager" @page="table.setPage" @size="table.setSize" /></template>
+    </DataTable>
+    <LedgerDialog v-if="releasing" v-model="releasing" title="确认手动释放" submit-label="确认释放" :disabled="!memo.trim()" :submit="release">
+      <p class="text-sm text-muted-foreground">预占单 {{ target?.id }} · {{ target?.ledgerCode }}。释放后，账户可用余额将恢复。</p>
+      <label class="grid gap-1.5 text-sm">释放原因<Input v-model="memo" maxlength="500" /></label>
+    </LedgerDialog>
+  </div>
+</template>

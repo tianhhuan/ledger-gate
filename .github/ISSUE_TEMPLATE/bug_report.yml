@@ -1,0 +1,23 @@
+name: Bug report
+description: Report unexpected behavior in Ledger Gate.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Ledger Gate version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant protocol, runtime versions and sanitized settings.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Share sanitized logs with all credentials, prompts and responses removed.
+    validations:
+      required: true

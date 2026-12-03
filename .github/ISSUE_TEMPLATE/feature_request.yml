@@ -1,0 +1,17 @@
+name: Feature request
+description: Propose a Ledger Gate improvement.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case
+      description: Describe the workflow and the problem you want to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected API or UI behavior and any protocol, billing or compatibility effects.
+    validations:
+      required: true

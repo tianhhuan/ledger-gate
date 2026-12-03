@@ -1,0 +1,101 @@
+CREATE TABLE IF NOT EXISTS ledger_asset (
+    asset_code VARCHAR(32) NOT NULL PRIMARY KEY,
+    name VARCHAR(64) NOT NULL,
+    scale TINYINT UNSIGNED NOT NULL,
+    symbol VARCHAR(16) NOT NULL,
+    enabled TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    CHECK (scale <= 18)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS ledger_account (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    ledger_code VARCHAR(64) NOT NULL,
+    account_code VARCHAR(128) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    asset_code VARCHAR(32) NOT NULL,
+    account_type VARCHAR(16) NOT NULL,
+    normal_side VARCHAR(8) NOT NULL,
+    owner_type VARCHAR(32) NULL,
+    owner_id VARCHAR(64) NULL,
+    balance BIGINT NOT NULL DEFAULT 0,
+    frozen BIGINT NOT NULL DEFAULT 0,
+    overdraft_policy VARCHAR(16) NOT NULL DEFAULT 'FORBID',
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    metadata_json JSON NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_ledger_account_code (ledger_code, account_code),
+    KEY idx_ledger_account_owner (ledger_code, owner_type, owner_id),
+    KEY idx_ledger_account_asset (ledger_code, asset_code),
+    CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE')),
+    CHECK (normal_side IN ('DEBIT', 'CREDIT')),
+    CHECK (overdraft_policy IN ('FORBID', 'ALLOW', 'SOFT_LIMIT')),
+    CHECK (status IN ('ACTIVE', 'FROZEN', 'CLOSED')),
+    CHECK (frozen >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS ledger_tx (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    ledger_code VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    tx_type VARCHAR(32) NOT NULL,
+    biz_type VARCHAR(64) NULL,
+    biz_ref_id VARCHAR(128) NULL,
+    reversal_of_tx_id BIGINT NULL,
+    payload_hash CHAR(64) NOT NULL,
+    memo VARCHAR(512) NULL,
+    metadata_json JSON NULL,
+    created_by VARCHAR(64) NULL,
+    posted_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_ledger_tx_idem (ledger_code, idempotency_key),
+    UNIQUE KEY uk_ledger_tx_reversal (reversal_of_tx_id),
+    KEY idx_ledger_tx_biz (ledger_code, biz_type, biz_ref_id),
+    KEY idx_ledger_tx_posted (ledger_code, posted_at),
+    CHECK (tx_type IN ('GRANT', 'CONSUME', 'TRANSFER', 'HOLD_SETTLE', 'COST_ACCRUAL', 'ADJUST', 'REVERSAL'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS ledger_entry (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    tx_id BIGINT NOT NULL,
+    ledger_code VARCHAR(64) NOT NULL,
+    account_id BIGINT NOT NULL,
+    asset_code VARCHAR(32) NOT NULL,
+    direction VARCHAR(8) NOT NULL,
+    amount BIGINT NOT NULL,
+    balance_after BIGINT NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    KEY idx_ledger_entry_tx (tx_id),
+    KEY idx_ledger_entry_acct_time (account_id, created_at, id),
+    KEY idx_ledger_entry_reconcile (ledger_code, asset_code, direction),
+    CHECK (direction IN ('DEBIT', 'CREDIT')),
+    CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS ledger_hold (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    ledger_code VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    account_id BIGINT NOT NULL,
+    asset_code VARCHAR(32) NOT NULL,
+    hold_amount BIGINT NOT NULL,
+    settled_amount BIGINT NOT NULL DEFAULT 0,
+    status VARCHAR(16) NOT NULL,
+    biz_type VARCHAR(64) NULL,
+    biz_ref_id VARCHAR(128) NULL,
+    settle_tx_id BIGINT NULL,
+    payload_hash CHAR(64) NOT NULL,
+    memo VARCHAR(512) NULL,
+    metadata_json JSON NULL,
+    expires_at DATETIME(3) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_ledger_hold_idem (ledger_code, idempotency_key),
+    KEY idx_ledger_hold_expire (status, expires_at),
+    KEY idx_ledger_hold_acct_status (account_id, status),
+    CHECK (status IN ('OPEN', 'SETTLED', 'VOIDED', 'EXPIRED')),
+    CHECK (hold_amount > 0),
+    CHECK (settled_amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

@@ -1,0 +1,584 @@
+package io.adminplatform.itests;
+
+import io.adminplatform.api.AdminExtension;
+import io.adminplatform.app.Main;
+import io.adminplatform.http.Contract;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.Json;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
+import io.vertx.redis.client.Command;
+import io.vertx.redis.client.Request;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import static io.adminplatform.itests.TestEnvironment.await;
+import static org.junit.jupiter.api.Assertions.*;
+
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+final class PlatformHttpTest {
+    private static final String ROOT = "/api/v1";
+    private static final String USER_PASSWORD = "Testing@12345";
+    @TempDir static Path artifacts;
+    private final Contract contract = new Contract();
+    private final Set<String> covered = new HashSet<>();
+    private final Map<String, String> successfulAudit = new java.util.LinkedHashMap<>();
+    private final Map<String, Contract.Operation> operations = contract.operations().stream().filter(op -> !op.extension())
+            .collect(Collectors.toMap(Contract.Operation::id, operation -> operation));
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(3)).build();
+    private TestEnvironment env;
+    private String access;
+    private String adminSession;
+    private final AtomicInteger extensionEvents = new AtomicInteger();
+
+    @BeforeAll void start() throws Exception {
+        TestEnvironment.requireServices();
+        env = new TestEnvironment(artifacts);
+        env.provision();
+        AdminExtension extension = new AdminExtension() {
+            @Override public void registerRootRoutes(io.vertx.ext.web.Router rootRouter,
+                                                     io.adminplatform.api.ExtensionContext context) {
+                rootRouter.get("/v1/it/ping").handler(ctx -> ctx.json(object("alive", true)));
+            }
+            @Override public Set<String> permissions() { return Set.of("sys:extension:read"); }
+            @Override public List<Route> routes() {
+                return List.of(new Route(HttpMethod.GET, "/api/v1/extensions/it/ping", "sys:extension:read",
+                        ctx -> ctx.json(object("alive", true))));
+            }
+            @Override public List<io.vertx.core.Handler<JsonObject>> listeners() {
+                return List.of(event -> extensionEvents.incrementAndGet());
+            }
+        };
+        env.application = await(Main.start(env.config(env.port, false), List.of(extension)));
+    }
+
+    @AfterAll void stop() throws Exception { if (env != null) env.close(); }
+
+    @Test @Order(1) void probesRejectMissingAndBehindMigrations() throws Exception {
+        var rootRoute = getFrom(env.port, "/v1/it/ping", null);
+        assertStatus(200, rootRoute);
+        assertTrue(json(rootRoute).getBoolean("alive"));
+        assertEquals("UP", json(ok("liveness", "/health/live")).getString("status"));
+        assertEquals("UP", json(ok("readiness", "/health/ready")).getString("status"));
+        var previous = TestEnvironment.await(env.setup.query("SELECT checksum FROM schema_migrations WHERE version='V002'").execute())
+                .iterator().next().getString("checksum");
+        await(env.setup.query("DELETE FROM schema_migrations WHERE version='V002'").execute());
+        try {
+            var response = call("GET", "/health/ready", null, null);
+            assertEquals(503, response.statusCode(), response.body());
+            assertTrue(json(response).getString("message").contains("V002"));
+            assertStatus(503, call("GET", ROOT + "/configs/public", null, null));
+        } finally {
+            await(env.setup.query("INSERT INTO schema_migrations(version,description,checksum) VALUES ('V002','seed_core','" + previous + "')").execute());
+        }
+        await(env.setup.query("RENAME TABLE schema_migrations TO saved_migrations").execute());
+        try {
+            var response = call("GET", "/health/ready", null, null);
+            assertStatus(503, response);
+            assertTrue(json(response).getString("message").contains("schema_migrations"));
+        } finally {
+            await(env.setup.query("RENAME TABLE saved_migrations TO schema_migrations").execute());
+        }
+        ok("readiness", "/health/ready");
+    }
+
+    @Test @Order(2) void captchaLoginRefreshAndSessionLifecycle() throws Exception {
+        JsonObject captcha = json(ok("getCaptcha", ROOT + "/auth/captcha"));
+        assertTrue(captcha.getBoolean("enabled"));
+        assertTrue(captcha.getString("imageDataUrl").startsWith("data:image/png;base64,"));
+        String captchaKey = env.prefix + "captcha:" + captcha.getString("captchaId");
+        assertNotNull(await(env.redis.send(Request.cmd(Command.GET).arg(captchaKey))));
+        var challenge = object("username", "admin", "password", env.seedPassword, "captchaId", captcha.getString("captchaId"),
+                "captchaCode", "invalid");
+        assertStatus(401, call("POST", ROOT + "/auth/login", challenge, null));
+        assertNull(await(env.redis.send(Request.cmd(Command.GET).arg(captchaKey))));
+        assertStatus(401, call("POST", ROOT + "/auth/login", challenge, null));
+        assertStatus(400, call("POST", ROOT + "/auth/login", object("username", "admin", "password", env.seedPassword), null));
+        for (int i = 0; i < 10; i++) assertStatus(400, call("POST", ROOT + "/auth/login",
+                object("username", "missing", "password", env.seedPassword), null));
+        assertStatus(429, call("POST", ROOT + "/auth/login", object("username", "missing", "password", env.seedPassword), null));
+
+        String challengeId = json(ok("getCaptcha", ROOT + "/auth/captcha")).getString("captchaId");
+        String knownKey = env.prefix + "captcha:" + challengeId;
+        String knownCode = "142857";
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest((challengeId + ":" + knownCode).getBytes(StandardCharsets.UTF_8)));
+        await(env.redis.send(Request.cmd(Command.SET).arg(knownKey).arg(digest).arg("KEEPTTL")));
+        JsonObject login = json(ok("login", ROOT + "/auth/login", object("username", "admin", "password", env.seedPassword,
+                "captchaId", challengeId, "captchaCode", knownCode), null));
+        assertNull(await(env.redis.send(Request.cmd(Command.GET).arg(knownKey))));
+        access = login.getString("accessToken");
+        adminSession = login.getString("sessionId");
+        ok("updateAdminConfig", ROOT + "/configs/auth.captcha.enabled", object("configValue", "false"));
+        assertFalse(json(ok("getCaptcha", ROOT + "/auth/captcha")).getBoolean("enabled"));
+        assertEquals(35, json(ok("getCurrentUser", ROOT + "/auth/me")).getJsonArray("permissions").size());
+        assertStatus(401, call("GET", ROOT + "/auth/me?token=" + access, null, null));
+        assertStatus(401, call("GET", ROOT + "/auth/me", null, login.getString("refreshToken")));
+        assertStatus(200, call("GET", ROOT + "/extensions/it/ping", null, access));
+
+        var refreshBody = object("refreshToken", login.getString("refreshToken"));
+        var first = sendAsync("POST", ROOT + "/auth/refresh", refreshBody, null);
+        var second = sendAsync("POST", ROOT + "/auth/refresh", refreshBody, null);
+        var responses = List.of(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
+        assertEquals(List.of(201, 401), responses.stream().map(HttpResponse::statusCode).sorted().toList(), responses.stream().filter(r -> r.statusCode() != 201).map(HttpResponse::body).toList().toString());
+        var rotated = responses.stream().filter(r -> r.statusCode() == 201).findFirst().orElseThrow();
+        check("refreshTokens", rotated);
+        var refreshed = json(rotated);
+        assertEquals(adminSession, refreshed.getString("sessionId"));
+        assertNotEquals(login.getString("refreshToken"), refreshed.getString("refreshToken"));
+        access = refreshed.getString("accessToken");
+        assertStatus(401, call("POST", ROOT + "/auth/refresh", refreshBody, null));
+        JsonObject disposable = login("admin", env.seedPassword);
+        assertTrue(json(ok("logout", ROOT + "/auth/logout", null, disposable.getString("accessToken"))).getBoolean("revoked"));
+        assertStatus(401, call("GET", ROOT + "/auth/me", null, disposable.getString("accessToken")));
+        var victim = login("admin", env.seedPassword);
+        var sessions = json(ok("listOnlineSessions", ROOT + "/monitor/sessions?page=1&pageSize=1&sort=-createdAt"));
+        assertEquals(2, sessions.getLong("total"));
+        assertEquals(1, sessions.getJsonArray("items").size());
+        var kicked = ok("revokeOnlineSession", ROOT + "/monitor/sessions/" + victim.getString("sessionId"));
+        assertStatus(401, call("GET", ROOT + "/auth/me", null, victim.getString("accessToken")));
+        assertStatus(404, call("DELETE", ROOT + "/monitor/sessions/" + victim.getString("sessionId"), null, access));
+        assertStatus(401, call("POST", ROOT + "/auth/refresh", object("refreshToken", victim.getString("refreshToken")), null));
+        exactlyOneAudit(kicked.headers().firstValue("X-Request-Id").orElseThrow(), "revokeOnlineSession");
+    }
+
+    @Test @Order(3) void crudContractAvatarAndAudit() throws Exception {
+        assertNotNull(access);
+        var profile = json(ok("updateProfile", ROOT + "/profile", object("nickname", "Phase 2")));
+        assertEquals("Phase 2", profile.getString("nickname"));
+        var invalid = call("PATCH", ROOT + "/profile", object("unrecognized", "bad"), access);
+        assertStatus(400, invalid);
+        assertEquals("unrecognized", json(invalid).getJsonArray("fieldErrors").getJsonObject(0).getString("field"));
+        avatar();
+        var summary = json(ok("getDashboardSummary", ROOT + "/dashboard/summary"));
+        assertTrue(summary.getLong("userCount") >= 1);
+        var navigation = json(ok("getNavigation", ROOT + "/menus/nav"));
+        assertFalse(navigation.encode().contains("Layout"));
+        assertFalse(navigation.encode().contains("ParentView"));
+        assertEquals(35, navigation.getJsonArray("permissions").size());
+        assertFalse(json(ok("listUsers", ROOT + "/users")).getJsonArray("items").isEmpty());
+        assertStatus(400, call("GET", ROOT + "/users?sort=passwordHash", null, access));
+        assertStatus(400, call("GET", ROOT + "/users/18446744073709551616", null, access));
+        assertStatus(404, call("GET", ROOT + "/users/18446744073709551615", null, access));
+
+        var dept = ok("createDept", ROOT + "/depts", object("name", "Disposable Dept"));
+        String deptId = id(dept);
+        var child = id(ok("createDept", ROOT + "/depts", object("name", "Disposable Child", "parentId", deptId)));
+        ok("listDepts", ROOT + "/depts?keyword=Disposable");
+        ok("getDeptTree", ROOT + "/depts/tree");
+        ok("getDept", ROOT + "/depts/" + deptId);
+        ok("replaceDept", ROOT + "/depts/" + deptId, object("parentId", null, "name", "Changed Dept", "sort", 8, "enabled", true));
+        ok("updateDept", ROOT + "/depts/" + deptId, object("sort", 11));
+        assertStatus(409, call("PATCH", ROOT + "/depts/" + deptId, object("parentId", child), access));
+        assertStatus(409, call("DELETE", ROOT + "/depts/" + deptId, null, access));
+
+        String role = id(ok("createRole", ROOT + "/roles", object("code", "TEMP_ROLE", "name", "Temporary", "level", 189)));
+        ok("listRoles", ROOT + "/roles?page=1&pageSize=1&sort=-level");
+        ok("listRoleOptions", ROOT + "/roles/options");
+        ok("getRole", ROOT + "/roles/" + role);
+        ok("replaceRole", ROOT + "/roles/" + role,
+                object("code", "TEMP_ROLE", "name", "Renamed", "level", 190, "dataScope", "CUSTOM",
+                        "description", null, "deptIds", new JsonArray().add(deptId)));
+        ok("updateRole", ROOT + "/roles/" + role, object("description", "Temporary role"));
+        ok("assignRoleMenus", ROOT + "/roles/" + role + "/menus", object("menuIds", new JsonArray()));
+        assertStatus(400, call("PATCH", ROOT + "/roles/" + role, object("deptIds", new JsonArray()), access));
+
+        String user = createUser("phase_two", deptId, role);
+        ok("getUser", ROOT + "/users/" + user);
+        ok("replaceUser", ROOT + "/users/" + user, object("deptId", null, "nickname", "Phase Two", "email", null,
+                "phone", null, "gender", "UNKNOWN", "roleIds", new JsonArray().add(role)));
+        ok("updateUser", ROOT + "/users/" + user, object("email", "phase-two@example.test"));
+        var userLogin = login("phase_two", USER_PASSWORD);
+        ok("setUserStatus", ROOT + "/users/" + user + "/status", object("enabled", false));
+        assertStatus(401, call("GET", ROOT + "/auth/me", null, userLogin.getString("accessToken")));
+        ok("setUserStatus", ROOT + "/users/" + user + "/status", object("enabled", true));
+        ok("resetUserPassword", ROOT + "/users/" + user + "/reset-password", object("newPassword", "Changed@12345"));
+        var changedLogin = login("phase_two", "Changed@12345");
+        ok("changePassword", ROOT + "/profile/password",
+                object("currentPassword", "Changed@12345", "newPassword", USER_PASSWORD), changedLogin.getString("accessToken"));
+        assertStatus(401, call("GET", ROOT + "/auth/me", null, changedLogin.getString("accessToken")));
+        ok("deleteUser", ROOT + "/users/" + user);
+        assertEquals("1", env.sqlString("SELECT COUNT(*) FROM sys_user_tombstone WHERE user_id=" + user));
+        String user2 = createUser("phase_b1", null);
+        String user3 = createUser("phase_b2", null);
+        assertStatus(404, call("POST", ROOT + "/users/batch-delete", object("ids", new JsonArray().add(user2).add("99999")), access));
+        ok("getUser", ROOT + "/users/" + user2);
+        ok("batchDeleteUsers", ROOT + "/users/batch-delete", object("ids", new JsonArray().add(user2).add(user3)));
+
+        String menu = id(ok("createMenu", ROOT + "/menus", object("type", "DIR", "title", "IT Menu",
+                "routeName", "ItMenu", "path", "/it-menu")));
+        ok("getMenu", ROOT + "/menus/" + menu);
+        ok("getMenuTree", ROOT + "/menus/tree");
+        ok("listMenus", ROOT + "/menus?keyword=IT");
+        ok("replaceMenu", ROOT + "/menus/" + menu, object("parentId", null, "type", "PAGE", "title", "IT Page",
+                "routeName", "ItMenu", "path", "/it-menu", "componentKey", "it/page", "icon", null,
+                "permission", null, "visible", true, "keepAlive", false, "sort", 0, "enabled", true));
+        ok("updateMenu", ROOT + "/menus/" + menu, object("keepAlive", true));
+        assertStatus(400, call("PATCH", ROOT + "/menus/" + menu, object("type", "BUTTON"), access));
+        ok("deleteMenu", ROOT + "/menus/" + menu);
+
+        var created = ok("createDict", ROOT + "/dicts", object("code", "it_dict", "name", "Integration Dict"));
+        String dict = id(created);
+        ok("getDictByCode", ROOT + "/dicts/by-code/it_dict");
+        ok("listDicts", ROOT + "/dicts?page=1&enabled=true");
+        ok("getDict", ROOT + "/dicts/" + dict);
+        ok("replaceDict", ROOT + "/dicts/" + dict,
+                object("code", "it_dict", "name", "Integration Dict", "description", "value", "enabled", true));
+        ok("updateDict", ROOT + "/dicts/" + dict, object("description", null));
+        String item = id(ok("createDictItem", ROOT + "/dicts/" + dict + "/items", object("label", "A", "value", "a")));
+        ok("listDictItems", ROOT + "/dicts/" + dict + "/items");
+        ok("getDictItem", ROOT + "/dicts/" + dict + "/items/" + item);
+        ok("replaceDictItem", ROOT + "/dicts/" + dict + "/items/" + item,
+                object("label", "B", "value", "b", "colorTag", null, "sort", 9, "enabled", true));
+        ok("updateDictItem", ROOT + "/dicts/" + dict + "/items/" + item, object("colorTag", "neutral"));
+        ok("deleteDictItem", ROOT + "/dicts/" + dict + "/items/" + item);
+        ok("deleteDict", ROOT + "/dicts/" + dict);
+
+        ok("listPublicConfigs", ROOT + "/configs/public");
+        ok("listAdminConfigs", ROOT + "/configs?isPublic=true");
+        ok("updateAdminConfig", ROOT + "/configs/site.name", object("configValue", "Integration Platform"));
+        assertStatus(400, call("PUT", ROOT + "/configs/auth.captcha.enabled", object("configValue", "not-bool"), access));
+        ok("deleteRole", ROOT + "/roles/" + role);
+        ok("deleteDept", ROOT + "/depts/" + child);
+        ok("deleteDept", ROOT + "/depts/" + deptId);
+        exactlyOneAudit(created.headers().firstValue("X-Request-Id").orElseThrow(), "createDict");
+        ok("listAuditLogs", ROOT + "/audit-logs?status=SUCCESS&sort=-createdAt");
+        JsonObject own = json(ok("listMyAuditLogs", ROOT + "/profile/audit-logs?keyword=createDict"));
+        assertTrue(own.getLong("total") >= 1);
+        assertTrue(extensionEvents.get() > 0);
+    }
+
+    @Test @Order(4) void dataScopeHierarchyAndCrossRuntimeInvalidation() throws Exception {
+        String deptA = id(ok("createDept", ROOT + "/depts", object("name", "Scope A")));
+        String deptB = id(ok("createDept", ROOT + "/depts", object("name", "Scope B")));
+        String nested = id(ok("createDept", ROOT + "/depts", object("name", "Scope Child", "parentId", deptA)));
+        String deptPeer = createUser("scope_peer", deptA);
+        String outsider = createUser("scope_other", deptB);
+        String nestedUser = createUser("scope_nested", nested);
+        String role = id(ok("createRole", ROOT + "/roles", object("code", "SCOPE_IT", "name", "Scope IT",
+                "level", 100, "dataScope", "SELF")));
+        List<String> permissions = new ArrayList<>();
+        for (String code : List.of("sys:user:read", "sys:role:create", "sys:role:read", "sys:role:assign-menus", "sys:dashboard:read")) {
+            permissions.add(env.sqlString("SELECT id FROM sys_menu WHERE permission='" + code + "'"));
+        }
+        ok("assignRoleMenus", ROOT + "/roles/" + role + "/menus", object("menuIds", new JsonArray(permissions)));
+        String operator = createUser("scope_operator", deptA, role);
+        String token = login("scope_operator", USER_PASSWORD).getString("accessToken");
+        assertEquals(Set.of(operator), visibleUsers(token, env.port));
+        assertEquals(1, json(call("GET", ROOT + "/dashboard/summary", null, token)).getLong("userCount"));
+
+        int otherPort;
+        try (var socket = new ServerSocket(0)) { otherPort = socket.getLocalPort(); }
+        var other = await(Main.start(env.config(otherPort, false), List.of()));
+        try {
+            assertEquals(Set.of(operator), visibleUsers(token, otherPort));
+            ok("updateRole", ROOT + "/roles/" + role, object("dataScope", "DEPT"));
+            assertEquals(Set.of(operator, deptPeer), visibleUsers(token, otherPort));
+            ok("updateRole", ROOT + "/roles/" + role,
+                    object("dataScope", "CUSTOM", "deptIds", new JsonArray().add(deptA)));
+            assertEquals(Set.of(operator, deptPeer, nestedUser), visibleUsers(token, otherPort));
+            ok("updateDept", ROOT + "/depts/" + nested, object("parentId", deptB));
+            assertEquals(Set.of(operator, deptPeer), visibleUsers(token, otherPort));
+            ok("updateRole", ROOT + "/roles/" + role, object("dataScope", "ALL", "deptIds", new JsonArray()));
+            assertTrue(visibleUsers(token, otherPort).containsAll(Set.of(operator, deptPeer, outsider, nestedUser)));
+            assertStatus(403, call("POST", ROOT + "/roles", object("code", "ELEVATE", "name", "Elevate", "level", 99), token));
+            String lowerRole = id(ok("createRole", ROOT + "/roles", object("code", "SCOPE_SUB", "name", "Lower", "level", 101)));
+            String unauthorizedMenu = env.sqlString("SELECT id FROM sys_menu WHERE permission='sys:user:delete'");
+            assertStatus(403, call("PUT", ROOT + "/roles/" + lowerRole + "/menus",
+                    object("menuIds", new JsonArray().add(unauthorizedMenu)), token));
+            String userRead = permissions.getFirst();
+            ok("updateMenu", ROOT + "/menus/" + userRead, object("enabled", false));
+            assertStatus(403, http.send(request(otherPort, "GET", ROOT + "/users", null, token, null), HttpResponse.BodyHandlers.ofString()));
+            ok("updateMenu", ROOT + "/menus/" + userRead, object("enabled", true));
+            assertTrue(visibleUsers(token, otherPort).contains(operator));
+            ok("assignRoleMenus", ROOT + "/roles/" + role + "/menus", object("menuIds", new JsonArray()));
+            assertStatus(403, http.send(request(otherPort, "GET", ROOT + "/users", null, token, null), HttpResponse.BodyHandlers.ofString()));
+        } finally { await(other.close()); }
+    }
+
+    @Test @Order(5) void sseOneTimeTicketHeartbeatAndRevocation() throws Exception {
+        String path = ROOT + "/monitor/events";
+        ok("listMonitorEvents", path);
+        assertStatus(400, call("GET", path + "/stream", null, access));
+        var expired = json(ok("issueEventTicket", path + "/ticket"));
+        assertEquals(30, expired.getInteger("expiresIn"));
+        String key = env.prefix + "ticket:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(expired.getString("ticket").getBytes(StandardCharsets.UTF_8)));
+        long actualTtl = await(env.redis.send(Request.cmd(Command.PTTL).arg(key))).toLong();
+        assertTrue(actualTtl > 25_000 && actualTtl <= 30_000, "Ticket TTL " + actualTtl);
+        await(env.redis.send(Request.cmd(Command.PEXPIRE).arg(key).arg(1)));
+        Thread.sleep(25);
+        assertStatus(401, call("GET", path + "/stream?ticket=" + expired.getString("ticket"), null, null));
+
+        var streamAccount = login("admin", env.seedPassword);
+        String streamAccess = streamAccount.getString("accessToken");
+        String ticket = json(ok("issueEventTicket", path + "/ticket", null, streamAccess)).getString("ticket");
+        String streamUrl = path + "/stream?ticket=" + ticket;
+        var stream = http.send(request(env.port, "GET", streamUrl, null, null, null), HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, stream.statusCode());
+        assertEquals("text/event-stream", stream.headers().firstValue("Content-Type").orElseThrow());
+        covered.add("streamMonitorEvents");
+        try (var read = new BufferedReader(new InputStreamReader(stream.body(), StandardCharsets.UTF_8))) {
+            assertEquals(": connected", line(read));
+            assertEquals("", line(read));
+            assertStatus(401, call("GET", streamUrl, null, null));
+            assertEquals(": heartbeat", line(read));
+            assertEquals("", line(read));
+            ok("updateAdminConfig", ROOT + "/configs/site.name", object("configValue", "SSE event"));
+            String first = line(read);
+            while (first != null && (first.isBlank() || first.startsWith(":"))) first = line(read);
+            assertNotNull(first);
+            assertTrue(first.startsWith("event: "), first);
+            String id = line(read).substring(4);
+            var event = new JsonObject(line(read).substring(6));
+            assertEquals(id, event.getString("id"));
+            assertEquals(first.substring(7), event.getString("type"));
+            ok("revokeOnlineSession", ROOT + "/monitor/sessions/" + streamAccount.getString("sessionId"));
+            String next;
+            do { next = line(read); } while (next != null);
+        }
+        String disconnected = json(ok("issueEventTicket", path + "/ticket")).getString("ticket");
+        var response = http.send(request(env.port, "GET", path + "/stream?ticket=" + disconnected, null, null, null),
+                HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, response.statusCode());
+        response.body().close();
+        assertStatus(401, call("GET", path + "/stream?ticket=" + disconnected, null, null));
+
+        // With only one subscriber slot, a replacement can receive frames only after cleanup.
+        String nextTicket = json(ok("issueEventTicket", path + "/ticket")).getString("ticket");
+        var replacement = http.send(request(env.port, "GET", path + "/stream?ticket=" + nextTicket, null, null, null),
+                HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, replacement.statusCode());
+        try (var reader = new BufferedReader(new InputStreamReader(replacement.body(), StandardCharsets.UTF_8))) {
+            assertEquals(": connected", line(reader));
+            String frame;
+            do { frame = line(reader); } while (frame != null && !frame.equals(": heartbeat"));
+            assertEquals(": heartbeat", frame);
+        }
+    }
+
+    @Test @Order(6) void startupGateAndSingleSessionMode() throws Exception {
+        int port;
+        try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+        await(env.setup.query("UPDATE schema_migrations SET version='V000' WHERE version='V002'").execute());
+        Main.Running isolated = null;
+        try {
+            isolated = await(Main.start(env.config(port, true), List.of()));
+            assertStatus(503, http.send(request(port, "GET", "/health/ready", null, null, null), HttpResponse.BodyHandlers.ofString()));
+        } finally {
+            try {
+                if (isolated != null) await(isolated.close());
+            } finally {
+                await(env.setup.query("UPDATE schema_migrations SET version='V002' WHERE version='V000'").execute());
+            }
+        }
+        try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+        var single = await(Main.start(env.config(port, true), List.of()));
+        try {
+            var first = json(ok("login", ROOT + "/auth/login", object("username", "admin", "password", env.seedPassword), null, port));
+            var second = json(ok("login", ROOT + "/auth/login", object("username", "admin", "password", env.seedPassword), null, port));
+            assertStatus(401, http.send(request(port, "GET", ROOT + "/auth/me", null, first.getString("accessToken"), null),
+                    HttpResponse.BodyHandlers.ofString()));
+            assertStatus(200, http.send(request(port, "GET", ROOT + "/auth/me", null, second.getString("accessToken"), null),
+                    HttpResponse.BodyHandlers.ofString()));
+        } finally { await(single.close()); }
+    }
+
+    @Test @Order(7) void everyContractOperationHadAnHttpSuccessAndEveryWriteHasOneAuditRow() throws Exception {
+        var missing = new java.util.TreeSet<>(operations.keySet());
+        missing.removeAll(covered);
+        assertTrue(missing.isEmpty(), missing.toString());
+
+        Map<String, Integer> counts = Map.of();
+        for (int attempt = 0; attempt < 30; attempt++) {
+            var iterator = await(env.setup.query("""
+                    SELECT request_id, action, COUNT(*) AS total FROM sys_audit_log
+                    WHERE status='SUCCESS' GROUP BY request_id, action
+                    """).execute()).iterator();
+            var found = new java.util.HashMap<String, Integer>();
+            iterator.forEachRemaining(row -> found.put(row.getString("request_id") + ":" + row.getString("action"),
+                    row.getInteger("total")));
+            counts = found;
+            if (successfulAudit.entrySet().stream().allMatch(entry -> found.containsKey(entry.getKey() + ":" + entry.getValue())))
+                break;
+            Thread.sleep(25);
+        }
+        for (var audit : successfulAudit.entrySet())
+            assertEquals(1, counts.getOrDefault(audit.getKey() + ":" + audit.getValue(), 0), audit.getValue());
+    }
+
+    @Test @Order(8) void demoNoteIsOptInAndRequiresPermission() throws Exception {
+        String path = ROOT + "/extensions/demo-note";
+        String admin = login("admin", env.seedPassword).getString("accessToken");
+        await(env.setup.query("""
+                INSERT INTO sys_user (dept_id, username, nickname, password_hash)
+                SELECT dept_id, 'demo_no_permission', 'Demo user', password_hash
+                FROM sys_user WHERE username='admin'
+                """).execute());
+        String operator = login("demo_no_permission", env.seedPassword).getString("accessToken");
+        int port;
+        try (var socket = new ServerSocket(0)) { port = socket.getLocalPort(); }
+
+        var disabled = await(Main.start(env.config(port, false)));
+        try {
+            assertStatus(404, getFrom(port, path, admin));
+        } finally {
+            await(disabled.close());
+        }
+
+        var enabled = await(Main.start(env.config(port, false, Map.of("APP_DEMO_EXTENSION_ENABLED", "true"))));
+        try {
+            assertStatus(401, getFrom(port, path, null));
+            assertStatus(403, getFrom(port, path, operator));
+            var note = getFrom(port, path, admin);
+            assertStatus(200, note);
+            assertEquals("示例便签", json(note).getString("title"));
+            assertFalse(json(note).getString("content").isBlank());
+            exactlyOneAudit(note.headers().firstValue("X-Request-Id").orElseThrow(), "readDemoNote");
+            var events = getFrom(port, ROOT + "/monitor/events?type=demo.readdemonote", admin);
+            assertStatus(200, events);
+            assertEquals("demo.readdemonote", json(events).getJsonArray("items").getJsonObject(0).getString("type"));
+        } finally {
+            await(enabled.close());
+        }
+    }
+
+    private HttpResponse<String> getFrom(int port, String path, String token) throws Exception {
+        return http.send(request(port, "GET", path, null, token, null), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void avatar() throws Exception {
+        var png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD2kAAAAASUVORK5CYII=");
+        String boundary = "admin-test-" + UUID.randomUUID();
+        var bytes = new java.io.ByteArrayOutputStream();
+        bytes.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"avatar.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        bytes.write(png);
+        bytes.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + env.port + ROOT + "/profile/avatar"))
+                .header("Authorization", "Bearer " + access).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes.toByteArray())).build();
+        var result = http.send(request, HttpResponse.BodyHandlers.ofString());
+        check("uploadAvatar", result);
+        String url = json(result).getString("avatarUrl");
+        var image = http.send(request(env.port, "GET", url, null, null, null), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, image.statusCode());
+        assertEquals("image/png", image.headers().firstValue("Content-Type").orElseThrow());
+        assertArrayEquals(png, image.body());
+    }
+
+    private Set<String> visibleUsers(String token, int port) throws Exception {
+        var response = http.send(request(port, "GET", ROOT + "/users?pageSize=100", null, token, null), HttpResponse.BodyHandlers.ofString());
+        assertStatus(200, response);
+        return json(response).getJsonArray("items").stream().map(JsonObject.class::cast)
+                .map(row -> row.getString("id")).collect(Collectors.toSet());
+    }
+
+    private void exactlyOneAudit(String request, String action) throws Exception {
+        String where = " FROM sys_audit_log WHERE request_id='" + request + "' AND action='" + action + "'";
+        for (int times = 0; times < 30; times++) {
+            if (!env.sqlString("SELECT COUNT(*)" + where).equals("0")) break;
+            Thread.sleep(25);
+        }
+        assertEquals("1", env.sqlString("SELECT COUNT(*)" + where));
+        assertEquals("SUCCESS", env.sqlString("SELECT status" + where));
+    }
+
+    private static String line(BufferedReader reader) throws Exception {
+        return CompletableFuture.supplyAsync(() -> {
+            try { return reader.readLine(); }
+            catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+        }).get(6, TimeUnit.SECONDS);
+    }
+
+    private String createUser(String username, String dept, String... roles) throws Exception {
+        return id(ok("createUser", ROOT + "/users", object("username", username, "password", USER_PASSWORD,
+                "nickname", username, "deptId", dept, "roleIds", new JsonArray(List.of(roles)))));
+    }
+
+    private JsonObject login(String user, String password) throws Exception {
+        return json(ok("login", ROOT + "/auth/login", object("username", user, "password", password), null));
+    }
+
+    private HttpResponse<String> ok(String operation, String path) throws Exception { return ok(operation, path, null, access); }
+    private HttpResponse<String> ok(String operation, String path, JsonObject body) throws Exception { return ok(operation, path, body, access); }
+    private HttpResponse<String> ok(String operation, String path, JsonObject body, String token) throws Exception {
+        return ok(operation, path, body, token, env.port);
+    }
+
+    private HttpResponse<String> ok(String operation, String path, JsonObject body, String token, int port) throws Exception {
+        var response = http.send(request(port, operations.get(operation).method().name(), path, body, token, null),
+                HttpResponse.BodyHandlers.ofString());
+        check(operation, response);
+        return response;
+    }
+
+    private void check(String operation, HttpResponse<String> response) {
+        var definition = operations.get(operation);
+        assertEquals(definition.success(), response.statusCode(), operation + " " + response.body());
+        assertTrue(response.headers().firstValue("X-Request-Id").isPresent());
+        if (definition.noStore()) assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        if (response.statusCode() == 204) assertTrue(response.body().isEmpty());
+        else contract.validateResponse(definition, Json.decodeValue(response.body()));
+        covered.add(operation);
+        if (definition.audit()) successfulAudit.put(response.headers().firstValue("X-Request-Id").orElseThrow(), operation);
+    }
+
+    private HttpResponse<String> call(String method, String path, JsonObject body, String token) throws Exception {
+        return sendAsync(method, path, body, token).get(6, TimeUnit.SECONDS);
+    }
+
+    private CompletableFuture<HttpResponse<String>> sendAsync(String method, String path, JsonObject body, String token) {
+        return http.sendAsync(request(env.port, method, path, body, token, null), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpRequest request(int port, String method, String path, JsonObject body, String token, String requestId) {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15)).header("X-Request-Id", requestId == null ? UUID.randomUUID().toString() : requestId);
+        if (body != null) request.header("Content-Type", "application/json");
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body.encode())).build();
+    }
+
+    private static void assertStatus(int status, HttpResponse<String> response) {
+        assertEquals(status, response.statusCode(), response.body());
+        if (status >= 400) {
+            var error = json(response);
+            assertEquals(status, error.getInteger("status"));
+            assertNotNull(error.getString("errorCode"));
+            assertEquals(response.headers().firstValue("X-Request-Id").orElseThrow(), error.getString("requestId"));
+        }
+    }
+
+    private static String id(HttpResponse<String> response) { return json(response).getString("id"); }
+    private static JsonObject json(HttpResponse<String> response) { return new JsonObject(response.body()); }
+    private static JsonObject object(Object... pairs) {
+        var json = new JsonObject();
+        for (int i = 0; i < pairs.length; i += 2) json.put((String) pairs[i], pairs[i + 1]);
+        return json;
+    }
+}

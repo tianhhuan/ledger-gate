@@ -1,0 +1,211 @@
+package io.adminplatform.app;
+
+import io.adminplatform.api.AdminExtension;
+import io.adminplatform.api.AuthCommands;
+import io.adminplatform.api.DomainEvent;
+import io.adminplatform.api.ExtensionContext;
+import io.adminplatform.api.SseTicketService;
+import io.adminplatform.http.Contract;
+import io.adminplatform.http.HttpVerticle;
+import io.adminplatform.http.Operations;
+import io.adminplatform.http.Readiness;
+import io.adminplatform.persistence.*;
+import io.adminplatform.runtime.AppConfig;
+import io.adminplatform.runtime.EventHub;
+import io.adminplatform.runtime.Events;
+import io.adminplatform.runtime.RuntimeHost;
+import io.adminplatform.security.Authentication;
+import io.adminplatform.security.CryptoWorkers;
+import io.adminplatform.security.RedisStore;
+import io.adminplatform.security.Sessions;
+import io.vertx.core.DeploymentOptions;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.ext.web.RoutingContext;
+import io.vertx.sqlclient.Pool;
+import io.vertx.core.json.JsonObject;
+import io.vertx.redis.client.Redis;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.List;
+import java.util.ServiceLoader;
+import java.util.concurrent.TimeUnit;
+
+public final class Main {
+    private static final Logger LOG = LoggerFactory.getLogger(Main.class);
+    private Main() {}
+
+    public static void main(String[] args) throws Exception {
+        var running = start(AppConfig.load()).toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
+        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("admin-shutdown").unstarted(() -> {
+            try { running.close().toCompletionStage().toCompletableFuture().get(15, TimeUnit.SECONDS); }
+            catch (Exception failure) { LOG.error("Shutdown failed", failure); }
+        }));
+    }
+
+    public static Future<Running> start(AppConfig config) {
+        var providers = ServiceLoader.load(AdminExtension.class).stream().map(ServiceLoader.Provider::get).toList();
+        return start(config, providers);
+    }
+
+    public static Future<Running> start(AppConfig config, List<AdminExtension> extensions) {
+        var plugins = extensions.stream().filter(extension -> {
+            String flag = extension.enableFlag();
+            return flag == null || config.enabledExtensionFlags().contains(flag);
+        }).toList();
+        var contract = new Contract();
+        if (config.http().instances() > 1 && config.http().port() == 0)
+            throw new IllegalArgumentException("HTTP_PORT must be explicit when HTTP_INSTANCES exceeds one");
+        var runtime = new RuntimeHost(config.http().instances());
+        var vertx = runtime.vertx();
+        var pool = MySqlPools.create(vertx, config.database());
+        var extensionSettings = new HashMap<>(config.extensionSettings());
+        extensionSettings.put("REDIS_KEY_PREFIX", config.security().redisPrefix());
+        var extensionContext = new ExtensionContext(extensionSettings);
+        extensionContext.registerService(Vertx.class, vertx);
+        extensionContext.registerService(Pool.class, pool);
+        var redis = Redis.createClient(vertx, config.security().redisUri());
+        extensionContext.registerService(Redis.class, redis);
+        var store = new RedisStore(redis, config.security().redisPrefix());
+        var workers = new CryptoWorkers(config.security().workers(), config.security().workerQueue(), config.security().bcryptCost());
+        var users = new UserRepository(pool, vertx.eventBus());
+        var configs = new ConfigRepository(pool);
+        var sessions = new Sessions(store, config.security().singleSession());
+        var auth = new Authentication(vertx, config.security(), store, sessions, users, configs::authenticationSettings, workers);
+        extensionContext.registerService(io.adminplatform.api.TokenAuthenticator.class, auth::authenticate);
+        extensionContext.registerService(SseTicketService.class, new SseTicketService() {
+            @Override
+            public Future<JsonObject> issueTicket(AuthCommands.Identity identity, String purpose) {
+                return auth.ticket(identity, purpose);
+            }
+
+            @Override
+            public Future<AuthCommands.Identity> verifySession(String sessionId, String requiredPermission) {
+                return auth.streamIdentity(sessionId, requiredPermission);
+            }
+        });
+        List<AdminExtension.Route> routes;
+        Map<String, Function<RoutingContext, Future<?>>> contractHandlers;
+        try {
+            plugins.forEach(extension -> extension.registerServices(extensionContext));
+            plugins.forEach(extension -> extension.initialize(extensionContext));
+            routes = routes(plugins, contract);
+            contractHandlers = contractHandlers(plugins, contract);
+        } catch (RuntimeException failure) {
+            workers.close();
+            return stopExtensions(plugins).eventually(pool::close).eventually(redis::close).eventually(runtime::close)
+                    .compose(ignored -> Future.failedFuture(failure), cleanup -> {
+                        failure.addSuppressed(cleanup);
+                        return Future.failedFuture(failure);
+                    });
+        }
+        var hub = new EventHub(config.eventCapacity());
+        var events = new Events(vertx);
+        var consumer = vertx.eventBus().<JsonObject>localConsumer(Events.ADDRESS, message -> {
+            JsonObject event = message.body();
+            hub.accept(new DomainEvent(event.getString("id"), event.getString("type"), event.getString("occurredAt"),
+                    event.getJsonObject("data")));
+        });
+        var listenerConsumers = plugins.stream().flatMap(extension -> extension.listeners().stream())
+                .map(listener -> vertx.eventBus().<JsonObject>localConsumer(Events.ADDRESS, message -> listener.handle(message.body().copy())))
+                .toList();
+        var audit = new AuditLogRepository(pool);
+        var auditConsumer = new AuditConsumer(vertx, audit);
+        var readiness = new Readiness(new SchemaBaseline(pool), store);
+        var operations = new Operations(users, new RoleRepository(pool), new MenuRepository(pool), new DeptRepository(pool),
+                new DictRepository(pool), configs, audit, new DashboardRepository(pool), auth, sessions, workers, hub, readiness);
+        var registered = new java.util.ArrayList<Future<?>>();
+        registered.add(consumer.completion());
+        registered.add(auditConsumer.ready());
+        listenerConsumers.forEach(listener -> registered.add(listener.completion()));
+        return Future.all(registered).compose(ignored -> readiness.verify().recover(failure -> {
+            LOG.warn("Starting in an unready state: {}", failure.getMessage());
+            return Future.succeededFuture();
+        })).compose(ignored -> vertx.deployVerticle(() -> new HttpVerticle(config.http(), contract, operations, events,
+                        routes, contractHandlers, plugins, extensionContext),
+                        new DeploymentOptions().setInstances(config.http().instances())))
+                .map(deployment -> new Running(() -> {
+                    var closed = io.vertx.core.Promise.<Void>promise();
+                    vertx.undeploy(deployment).eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
+                            .eventually(() -> Future.join(pool.close(), redis.close()))
+                            .onComplete(cleanup -> {
+                                workers.close();
+                                // Complete outside the event loop being shut down.
+                                Thread.ofVirtual().start(() -> runtime.close().onComplete(stopped -> {
+                                    if (cleanup.failed()) closed.fail(cleanup.cause());
+                                    else closed.handle(stopped);
+                                }));
+                            });
+                    return closed.future();
+                })).recover(failure -> {
+                    workers.close();
+                    var closed = io.vertx.core.Promise.<Void>promise();
+                    return stopExtensions(plugins).eventually(auditConsumer::close)
+                            .eventually(() -> Future.join(pool.close(), redis.close()))
+                            .eventually(() -> {
+                                Thread.ofVirtual().start(() -> runtime.close().onComplete(closed));
+                                return closed.future();
+                            }).transform(cleanup -> {
+                                if (cleanup.failed()) failure.addSuppressed(cleanup.cause());
+                                return Future.failedFuture(failure);
+                            });
+                });
+    }
+
+    private static Future<Void> stopExtensions(List<AdminExtension> extensions) {
+        return Future.join(extensions.reversed().stream()
+                .map(extension -> Future.succeededFuture().compose(ignored -> extension.stop())).toList()).mapEmpty();
+    }
+
+    private static Map<String, Function<RoutingContext, Future<?>>> contractHandlers(
+            List<AdminExtension> extensions, Contract contract) {
+        var operationIds = new HashSet<String>();
+        contract.operations().stream().filter(Contract.Operation::extension).map(Contract.Operation::id).forEach(operationIds::add);
+        var handlers = new HashMap<String, Function<RoutingContext, Future<?>>>();
+        for (AdminExtension extension : extensions) {
+            extension.contractHandlers().forEach((id, handler) -> {
+                if (!operationIds.contains(id) || handler == null || handlers.putIfAbsent(id, handler) != null)
+                    throw new IllegalArgumentException("Invalid or duplicate extension operation " + id);
+            });
+        }
+        return Map.copyOf(handlers);
+    }
+
+    private static List<AdminExtension.Route> routes(List<AdminExtension> extensions, Contract contract) {
+        var permissions = new HashSet<String>();
+        contract.operations().stream().filter(op -> !op.extension()).map(Contract.Operation::permission).filter(java.util.Objects::nonNull).forEach(permissions::add);
+        for (AdminExtension extension : extensions) {
+            for (String permission : extension.permissions()) {
+                if (!permission.matches("(sys|gw):[a-z][a-z0-9-]*:[a-z][a-z0-9-]*") || permission.length() > 128)
+                    throw new IllegalArgumentException("Invalid extension permission " + permission);
+                permissions.add(permission);
+            }
+        }
+        var routes = new HashSet<String>();
+        var declared = extensions.stream().flatMap(extension -> extension.routes().stream()).toList();
+        for (var route : declared) {
+            if (route.method() == null || route.handler() == null || route.path() == null
+                    || !route.path().matches("/api/v1/extensions/[A-Za-z0-9_./:-]+")
+                    || route.permission() != null && !permissions.contains(route.permission())
+                    || !routes.add(route.method() + " " + route.path().replaceAll(":[A-Za-z0-9_]+", ":")))
+                throw new IllegalArgumentException("Invalid or duplicate extension route " + route.path());
+        }
+        return declared.stream().sorted(java.util.Comparator.comparing(route -> route.path().contains(":"))).toList();
+    }
+
+    public static final class Running {
+        private final java.util.function.Supplier<Future<Void>> stop;
+        private Future<Void> closed;
+
+        private Running(java.util.function.Supplier<Future<Void>> stop) { this.stop = stop; }
+
+        public synchronized Future<Void> close() {
+            if (closed == null) closed = stop.get();
+            return closed;
+        }
+    }
+}

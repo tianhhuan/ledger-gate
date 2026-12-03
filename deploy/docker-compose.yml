@@ -1,0 +1,115 @@
+services:
+  mysql:
+    image: mysql:8.0
+    command: ["--default-time-zone=+00:00"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-admin_platform}
+      MYSQL_USER: ${MYSQL_USER:-admin_platform}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      BOOTSTRAP_ADMIN_PASSWORD_HASH: ${BOOTSTRAP_ADMIN_PASSWORD_HASH:-}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../db/migrations:/opt/admin-platform/db/migrations:ro
+      - ../scripts/db-migrate.sh:/opt/admin-platform/scripts/db-migrate.sh:ro
+      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-migrate.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1
+          -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -Nse
+          "SELECT COUNT(*) = 2 FROM schema_migrations WHERE version IN ('V001', 'V002')"
+          | grep -qx 1
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+
+  redis:
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["/bin/sh", "-ec", 'test -n "$$REDIS_PASSWORD"; exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    profiles: [full]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-admin_platform}
+      MYSQL_USER: ${MYSQL_USER:-admin_platform}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      MYSQL_POOL_SIZE: ${MYSQL_POOL_SIZE:-12}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-admin-platform:}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-}
+      APP_LEDGER_EXTENSION_ENABLED: ${APP_LEDGER_EXTENSION_ENABLED:-false}
+      APP_AI_GATEWAY_EXTENSION_ENABLED: ${APP_AI_GATEWAY_EXTENSION_ENABLED:-false}
+      GW_MASTER_KEY: ${GW_MASTER_KEY:-}
+      APP_DEMO_EXTENSION_ENABLED: ${APP_DEMO_EXTENSION_ENABLED:-false}
+      APP_AI_GATEWAY_EXTENSION_TRUSTED_PROXIES: "${APP_AI_GATEWAY_EXTENSION_TRUSTED_PROXIES:-}"
+      APP_AI_GATEWAY_EXTENSION_CONCURRENCY_LEASE_MS: "${APP_AI_GATEWAY_EXTENSION_CONCURRENCY_LEASE_MS:-600000}"
+      APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN: "${APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN:-}"
+      HTTP_INSTANCES: ${HTTP_INSTANCES:-1}
+      HTTP_TIMEOUT_MS: ${HTTP_TIMEOUT_MS:-10000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      AUTH_SINGLE_SESSION: ${AUTH_SINGLE_SESSION:-false}
+      AUTH_WORKERS: ${AUTH_WORKERS:-4}
+      AUTH_WORKER_QUEUE: ${AUTH_WORKER_QUEUE:-32}
+      AUTH_BCRYPT_COST: ${AUTH_BCRYPT_COST:-12}
+      EVENT_CAPACITY: ${EVENT_CAPACITY:-1024}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:InitialRAMPercentage=15 -XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true}
+    volumes:
+      - avatar-data:/var/lib/admin-platform/avatars
+    stop_grace_period: 20s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    profiles: [full]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NGINX_BACKEND: ${NGINX_BACKEND:-backend:8080}
+    ports:
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-8080}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  mysql-data:
+  redis-data:
+  avatar-data:

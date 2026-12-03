@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY backend/ backend/
+RUN --mount=type=cache,target=/var/cache/maven \
+    mvn -B -ntp -Dmaven.repo.local=/var/cache/maven -f backend/pom.xml -pl core-app -am -DskipTests package \
+    && cp backend/core-app/target/core-app-*-all.jar /src/app.jar
+
+FROM eclipse-temurin:21-jre-alpine
+RUN apk add --no-cache fontconfig font-dejavu \
+    && addgroup -S -g 10001 platform \
+    && adduser -S -D -H -u 10001 -G platform platform \
+    && mkdir -p /var/lib/admin-platform/avatars \
+    && chown -R platform:platform /var/lib/admin-platform
+WORKDIR /app
+COPY --from=build /src/app.jar ./app.jar
+ENV HTTP_PORT=8080 \
+    AVATAR_DIR=/var/lib/admin-platform/avatars \
+    JAVA_TOOL_OPTIONS="-XX:InitialRAMPercentage=15 -XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true"
+USER 10001:10001
+VOLUME ["/var/lib/admin-platform/avatars"]
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+    CMD wget -q -T 3 -O /dev/null "http://127.0.0.1:${HTTP_PORT}/health/live" || exit 1
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

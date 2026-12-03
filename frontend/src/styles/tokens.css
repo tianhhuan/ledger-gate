@@ -1,0 +1,136 @@
+@import "tailwindcss" source("../");
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--app-font);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-glass: var(--surface-glass);
+  --color-overlay: var(--surface-overlay);
+  --color-sidebar: var(--sidebar);
+  --radius-sm: calc(var(--radius) - .25rem);
+  --radius-md: calc(var(--radius) - .125rem);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + .25rem);
+  --radius-2xl: calc(var(--radius) + .5rem);
+  --shadow-panel: var(--panel-shadow);
+  --shadow-floating: var(--floating-shadow);
+}
+
+:root {
+  color-scheme: light;
+  --app-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --radius: .75rem;
+  --background: #f5f7fb;
+  --foreground: #182334;
+  --card: #fff;
+  --popover: #fff;
+  --sidebar: #fafbfe;
+  --muted: #edf1f7;
+  --secondary: #e9eef5;
+  --muted-foreground: #526078;
+  --border: #dfe6ef;
+  --input: #cbd5e2;
+  --surface-glass: color-mix(in srgb, var(--card) 88%, transparent);
+  --surface-overlay: #12213952;
+  --panel-shadow: 0 1px 2px #15294a0a, 0 8px 22px #15294a06;
+  --floating-shadow: 0 20px 54px #15294a26;
+  --glass-blur: 18px;
+  --apple-blue: #007aff;
+  --apple-violet: #7754d9;
+  --apple-teal: #087c78;
+  --apple-rose: #cf3b70;
+  --primary: var(--apple-blue);
+  --primary-foreground: #081632;
+  --accent: color-mix(in srgb, var(--primary) 12%, var(--card));
+  --accent-foreground: color-mix(in srgb, var(--primary) 62%, var(--foreground));
+  --ring: var(--primary);
+  --success: #17774c;
+  --warning: #85540b;
+  --danger: #be3443;
+  --info: #2464c5;
+  --destructive: var(--danger);
+  --destructive-foreground: #fff;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #11151d;
+  --foreground: #e8edf5;
+  --card: #1a212d;
+  --popover: #222b38;
+  --sidebar: #161c26;
+  --muted: #242e3d;
+  --secondary: #293546;
+  --muted-foreground: #abb8cc;
+  --border: #303c4d;
+  --input: #43516a;
+  --surface-overlay: #030610a8;
+  --panel-shadow: 0 1px 2px #0004, 0 8px 22px #0001;
+  --floating-shadow: 0 20px 54px #0007;
+  --apple-blue: #0a84ff;
+  --apple-violet: #b29aff;
+  --apple-teal: #55d1c0;
+  --apple-rose: #ff8db6;
+  --success: #66d5a2;
+  --warning: #f7bd64;
+  --danger: #ff909b;
+  --info: #83b3ff;
+  --destructive-foreground: #301016;
+}
+
+:root[data-theme-color="violet"] { --primary: var(--apple-violet); }
+:root[data-theme-color="teal"] { --primary: var(--apple-teal); }
+:root[data-theme-color="rose"] { --primary: var(--apple-rose); }
+:root:not(.dark):is([data-theme-color="violet"], [data-theme-color="teal"], [data-theme-color="rose"]) {
+  --primary-foreground: var(--card);
+}
+
+@layer base {
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  button:enabled, select:enabled, summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+}
+
+@layer utilities {
+  .glass {
+    background: var(--surface-glass);
+    backdrop-filter: blur(var(--glass-blur));
+  }
+}

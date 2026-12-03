@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/dist
+**/target
+**/session-artifacts
+**/.env
+**/.env.*
+**/*.log
+**/data

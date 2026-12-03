@@ -1,0 +1,12 @@
+<configuration>
+  <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder><pattern>%date{ISO8601,UTC} %-5level %logger{32} %msg %kvp%n</pattern></encoder>
+  </appender>
+  <appender name="http-json" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="ch.qos.logback.classic.encoder.JsonEncoder"/>
+  </appender>
+  <logger name="io.adminplatform.http.HttpVerticle" level="INFO" additivity="false">
+    <appender-ref ref="http-json"/>
+  </logger>
+  <root level="INFO"><appender-ref ref="console"/></root>
+</configuration>
