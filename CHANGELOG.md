@@ -1,10 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [1.5.1] - 2026-12-03
 
-- Redesigned the ledger workbench and navigation, including precise amount rendering, account summaries, statements, holds and reconciliation views.
+- Redesigned the ledger workbench and navigation, including precise amount rendering, account summaries, statements, voucher workflows, holds and reconciliation views.
 - Enabled the ledger extension by default in local and Compose examples, with the AI gateway and demo available as opt-in extensions.
-- Unified the LedgerGate branding and documented the embeddable reactive ledger kernel and modular metering gateway.
+- Unified the LedgerGate branding across the console, OpenAPI and documentation. Documented the embeddable reactive ledger kernel and modular metering gateway, and aligned the OpenAPI metadata version with this release.
 - Removed internal frontend acceptance reports and standardized the example database and password placeholders.
 
 ## v1.5.0

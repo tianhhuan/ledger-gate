@@ -55,7 +55,7 @@ final class GatewayMigrationsTest {
             assertEquals(seedBefore, seeds(env));
 
             var spec = new JsonObject(new Yaml().<java.util.Map<String, Object>>load(Files.readString(root.resolve("contracts/openapi.yaml"))));
-            assertEquals("1.5.0", spec.getJsonObject("info").getString("version"));
+            assertEquals("1.5.1", spec.getJsonObject("info").getString("version"));
             var schemas = spec.getJsonObject("components").getJsonObject("schemas");
             int targetLength = schemas.getJsonObject("GwRouteTargetWrite").getJsonObject("properties")
                     .getJsonObject("upstreamModel").getInteger("maxLength");
