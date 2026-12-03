@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a Ledger Gate improvement.
+description: Propose a LedgerGate improvement.
 body:
   - type: textarea
     id: problem

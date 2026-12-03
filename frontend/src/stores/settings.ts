@@ -16,7 +16,7 @@ type Settings = {
   showTagsView: boolean
 }
 
-const storageKey = 'eladmin.settings'
+const storageKey = 'ledgergate.settings'
 
 export const useSettingsStore = defineStore('settings', () => {
   const saved = readStorage<Partial<Settings>>(storageKey)

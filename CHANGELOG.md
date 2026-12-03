@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- Redesigned the ledger workbench and navigation, including precise amount rendering, account summaries, statements, holds and reconciliation views.
+- Enabled the ledger extension by default in local and Compose examples, with the AI gateway and demo available as opt-in extensions.
+- Unified the LedgerGate branding and documented the embeddable reactive ledger kernel and modular metering gateway.
+- Removed internal frontend acceptance reports and standardized the example database and password placeholders.
+
 ## v1.5.0
 
 - Added source CIDRs, route allowlists and dual-active grace periods for gateway key rotation.

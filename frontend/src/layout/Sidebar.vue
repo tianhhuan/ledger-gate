@@ -19,7 +19,7 @@ const site = useSiteStore()
       <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><LayoutGrid class="size-4" /></span>
       <span v-if="!collapsed" class="truncate text-sm font-semibold tracking-tight">{{ site.title }}</span>
     </RouterLink>
-    <nav aria-label="主菜单" class="flex-1 overflow-y-auto px-2.5 py-4">
+    <nav aria-label="主菜单" class="thin-scrollbar flex-1 overflow-y-auto px-2.5 py-4">
       <NavigationItems :nodes="permissions.menu" :collapsed="collapsed" @navigate="emit('navigate')" />
     </nav>
   </div>

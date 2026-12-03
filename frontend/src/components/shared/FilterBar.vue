@@ -17,7 +17,7 @@ const expanded = ref(false)
       </Button>
       <div class="ml-auto flex shrink-0 gap-2">
         <Button type="button" variant="ghost" :disabled="busy" @click="$emit('reset')"><RotateCcw /> 重置</Button>
-        <Button type="submit" :disabled="busy"><Search /> 查询</Button>
+        <Button type="submit" variant="secondary" :disabled="busy"><Search /> 查询</Button>
       </div>
     </div>
     <div v-if="$slots.more" v-show="expanded" class="flex flex-wrap gap-2 border-t border-border px-1 pt-3">

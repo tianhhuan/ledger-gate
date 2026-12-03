@@ -1,12 +1,12 @@
-# ledger-core 跨系统复用指南
+# LedgerGate 账本内核复用指南
 
-`ledger-core` 提供资产、账户、复式凭证、预占和账实对账。宿主持有 MySQL 连接池，负责认证、权限、业务单据和任务调度。`ledger-extension` 提供本仓库的管理 API 和预占超时任务，其账号权限与菜单种子在 V004。
+`ledger-core` 的领域逻辑零框架依赖，可独立嵌入 JVM 应用。它提供资产、账户、复式凭证、预占和账实对账。宿主持有 MySQL 连接池，负责认证、权限、业务单据和任务调度。`ledger-extension` 提供本仓库的管理 API 和预占超时任务，其账号权限与菜单种子在 V004。
 
 ## 三步移植
 
 1. **建表**。将 `db/migrations/V003__ledger_core.sql` 放入目标项目的 MySQL 8 迁移目录，按目标项目的版本规则命名。它创建 `ledger_asset`、`ledger_account`、`ledger_tx`、`ledger_entry`、`ledger_hold`。由业务初始化调用 `registerAsset` 注册资产，账户编码在账套内唯一。
-2. **接线**。拷贝 `backend/ledger-core` 为独立模块，配置 Java 21、Vert.x MySQL Client 5.1.2 与 Jackson Databind 3.1.4。脱离本仓库时，在目标父 POM 或该模块中显式管理依赖版本。向 `new LedgerFacade(pool)` 传入宿主的 Reactive MySQL `Pool`，随宿主关闭连接池。eladmin 的同进程扩展可在初始化阶段通过 `context.getService(LedgerFacade.class)` 取得同一实例。
-3. **接入业务**。先注册资产并建立科目，再通过 `posting().postTransaction(...)` 或 `holds().createHold(...)` 记账。异步等待 `Future` 完成后推进业务单据。宿主可按 60 秒周期调度 `holds().expireOverdueHolds(100)` 并在关闭时取消任务。启用 eladmin 的控制面时，先应用 V003、V004，再配置 `APP_LEDGER_EXTENSION_ENABLED=true`。可用 `APP_LEDGER_EXTENSION_HOLD_EXPIRY_MS` 调整释放周期。
+2. **接线**。拷贝 `backend/ledger-core` 为独立模块，配置 Java 21、Vert.x MySQL Client 5.1.2 与 Jackson Databind 3.1.4。脱离本仓库时，在目标父 POM 或该模块中显式管理依赖版本。向 `new LedgerFacade(pool)` 传入宿主的 Reactive MySQL `Pool`，随宿主关闭连接池。LedgerGate 的同进程扩展可在初始化阶段通过 `context.getService(LedgerFacade.class)` 取得同一实例。
+3. **接入业务**。先注册资产并建立科目，再通过 `posting().postTransaction(...)` 或 `holds().createHold(...)` 记账。异步等待 `Future` 完成后推进业务单据。宿主可按 60 秒周期调度 `holds().expireOverdueHolds(100)` 并在关闭时取消任务。启用 LedgerGate 的控制面时，先应用 V003、V004，再确认 `APP_LEDGER_EXTENSION_ENABLED=true`，仓库的单机与部署示例均已开启。可用 `APP_LEDGER_EXTENSION_HOLD_EXPIRY_MS` 调整释放周期。
 
 ```java
 var ledger = new LedgerFacade(pool);
@@ -36,6 +36,8 @@ var posted = ledger.posting().postTransaction(new PostTxCommand(
 以下示例以最小单位列示。同一凭证内每种资产分别平衡。账户名称后的「借余」或「贷余」是余额方向。
 
 ### AI 模型网关
+
+`ai-gateway` 是 LedgerGate 默认关闭的官方参考扩展。启用方式见双语 README。采购成本以 `USD_NANO` 的整数记账，每单位为十亿分之一美元。
 
 | 流程 | 借方 | 贷方 | 幂等键 |
 | --- | --- | --- | --- |

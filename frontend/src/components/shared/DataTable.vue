@@ -1,3 +1,15 @@
+<script lang="ts">
+import type { RowData } from '@tanstack/vue-table'
+
+declare module '@tanstack/vue-table' {
+  interface ColumnMeta<TData extends RowData, TValue> {
+    align?: 'left' | 'right' | 'center'
+    headerClass?: string
+    cellClass?: string
+  }
+}
+</script>
+
 <script setup lang="ts" generic="TData extends object">
 import { computed } from 'vue'
 import {
@@ -10,7 +22,8 @@ import { ArrowDown, ArrowDownUp, ArrowUp, ChevronDown, ChevronRight, Columns3, I
 import Checkbox from '@/components/ui/checkbox/Checkbox.vue'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Table, TableCell, TableHead } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 
 const props = withDefaults(defineProps<{
   data: TData[]
@@ -65,11 +78,12 @@ const visibleColumns = computed(() => table.getVisibleLeafColumns())
 const rows = computed(() => table.getRowModel().rows)
 const columnCount = computed(() => Math.max(1, visibleColumns.value.length + (props.selectable ? 1 : 0)))
 const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => column.getCanHide()))
+const alignClass = { left: 'text-left', right: 'text-right', center: 'text-center' }
 </script>
 
 <template>
   <section class="min-w-0 rounded-xl border border-border bg-card shadow-panel">
-    <div v-if="$slots.toolbar || showColumnMenu" class="flex flex-wrap items-center gap-2 border-b border-border p-3">
+    <div v-if="$slots.toolbar || showColumnMenu" class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 p-3">
       <slot name="toolbar" :table="table" />
       <Popover v-if="showColumnMenu">
         <PopoverTrigger as-child>
@@ -90,10 +104,10 @@ const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => c
         </PopoverContent>
       </Popover>
     </div>
-    <div class="overflow-x-auto">
+    <div class="thin-scrollbar overflow-x-auto">
       <Table :aria-label="label" :aria-busy="loading">
-        <TableHeader>
-          <TableRow v-for="(group, index) in table.getHeaderGroups()" :key="group.id">
+        <thead class="border-b border-border/60 bg-muted/35 text-xs font-medium text-muted-foreground">
+          <tr v-for="(group, index) in table.getHeaderGroups()" :key="group.id">
             <TableHead v-if="selectable && index === 0" scope="col" :rowspan="table.getHeaderGroups().length" class="w-10">
               <Checkbox
                 label="选择全部" :disabled="loading || !rows.length"
@@ -103,12 +117,13 @@ const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => c
             </TableHead>
             <TableHead
               v-for="header in group.headers" :key="header.id" :colspan="header.colSpan" scope="col"
+              :class="cn(alignClass[header.column.columnDef.meta?.align ?? 'left'], header.column.columnDef.meta?.headerClass)"
               :aria-sort="header.column.getIsSorted() === 'asc' ? 'ascending' : header.column.getIsSorted() === 'desc' ? 'descending' : undefined"
             >
               <template v-if="!header.isPlaceholder">
                 <button
                   v-if="header.column.getCanSort()" type="button"
-                  class="inline-flex items-center gap-2 rounded-sm text-left hover:text-foreground"
+                  class="inline-flex items-center gap-2 rounded-sm hover:text-foreground"
                   @click="header.column.getToggleSortingHandler()?.($event)"
                 >
                   <FlexRender :render="header.column.columnDef.header" :props="header.getContext()" />
@@ -119,19 +134,19 @@ const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => c
                 <FlexRender v-else :render="header.column.columnDef.header" :props="header.getContext()" />
               </template>
             </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/50">
           <template v-if="loading">
-            <TableRow v-for="index in skeletonRows" :key="index" aria-hidden="true">
+            <tr v-for="index in skeletonRows" :key="index" aria-hidden="true">
               <TableCell v-for="column in columnCount" :key="column">
                 <div class="h-4 w-3/4 min-w-4 rounded-sm bg-muted motion-safe:animate-pulse" />
               </TableCell>
-            </TableRow>
+            </tr>
           </template>
           <template v-else-if="rows.length">
             <template v-for="row in rows" :key="row.id">
-              <TableRow :class="{ 'bg-accent': row.getIsSelected(), 'cursor-pointer': onRowClick }" @click="onRowClick?.(row.original)">
+              <tr class="transition-colors hover:bg-muted/35" :class="{ 'bg-accent': row.getIsSelected(), 'cursor-pointer': onRowClick }" @click="onRowClick?.(row.original)">
                 <TableCell v-if="selectable">
                   <Checkbox
                     :label="`选择行 ${row.id}`" :disabled="!row.getCanSelect()"
@@ -139,8 +154,10 @@ const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => c
                     @update:model-value="row.toggleSelected($event === true)"
                   />
                 </TableCell>
-                <TableCell v-for="(cell, index) in row.getVisibleCells()" :key="cell.id">
-                  <div v-if="index === 0 && getSubRows" class="flex items-center gap-2" :style="{ paddingInlineStart: `${row.depth * 1.25}rem` }">
+                <TableCell v-for="(cell, index) in row.getVisibleCells()" :key="cell.id"
+                  :class="cn(alignClass[cell.column.columnDef.meta?.align ?? 'left'], cell.column.columnDef.meta?.cellClass)">
+                  <div v-if="index === 0 && getSubRows" class="flex items-center gap-2" :style="{ paddingInlineStart: `${row.depth * 1.25}rem` }"
+                    :class="{ 'justify-end': cell.column.columnDef.meta?.align === 'right', 'justify-center': cell.column.columnDef.meta?.align === 'center' }">
                     <button
                       v-if="row.getCanExpand()" type="button" :aria-expanded="row.getIsExpanded()"
                       :aria-label="row.getIsExpanded() ? '折叠子行' : '展开子行'"
@@ -153,20 +170,20 @@ const showColumnMenu = computed(() => table.getAllLeafColumns().some(column => c
                   </div>
                   <FlexRender v-else :render="cell.column.columnDef.cell" :props="cell.getContext()" />
                 </TableCell>
-              </TableRow>
-              <TableRow v-if="$slots.details && row.getIsExpanded()">
+              </tr>
+              <tr v-if="$slots.details && row.getIsExpanded()">
                 <TableCell :colspan="columnCount"><slot name="details" :item="row.original" /></TableCell>
-              </TableRow>
+              </tr>
             </template>
           </template>
-          <TableRow v-else>
+          <tr v-else>
             <TableCell :colspan="columnCount">
               <slot name="empty">
                 <div class="flex min-h-36 flex-col items-center justify-center gap-2 text-muted-foreground"><Inbox class="size-5" />{{ emptyText }}</div>
               </slot>
             </TableCell>
-          </TableRow>
-        </TableBody>
+          </tr>
+        </tbody>
       </Table>
       <span v-if="loading" role="status" class="sr-only">正在加载</span>
     </div>

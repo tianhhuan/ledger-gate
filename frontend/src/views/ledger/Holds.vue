@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
+import { Search } from '@lucide/vue'
 import { ledger } from '@/api/ledger'
 import type { Query } from '@/api/types'
 import { actions, fieldClass, idOf, localTime } from '@/lib/admin'
+import { cn } from '@/lib/utils'
 import { usePermission } from '@/composables/usePermission'
 import Input from '@/components/ui/input/Input.vue'
+import { Button } from '@/components/ui/button'
 import DataTable from '@/components/shared/DataTable.vue'
-import FilterBar from '@/components/shared/FilterBar.vue'
 import LoadError from '@/components/shared/LoadError.vue'
 import TablePager from '@/components/shared/TablePager.vue'
 import LedgerDialog from './LedgerDialog.vue'
-import { badge, column, display, idempotencyKey, label, optional, permissions as p, useLedgerPage } from './shared'
+import { amountColumn, badge, column, idempotencyKey, label, optional, permissions as p, useLedgerPage } from './shared'
 import type { Assets, Hold } from './shared'
 
 const props = defineProps<{ assets: Assets; assetsPending?: boolean }>()
@@ -50,27 +52,31 @@ const columns = computed(() => [
   column<Hold>('assetCode', '资产', row => row.assetCode),
   column<Hold>('status', '状态', row => badge(row.status)),
   column<Hold>('bizRefId', '业务单号', row => row.bizRefId ?? '—'),
-  column<Hold>('holdAmount', '预占额', row => display(props.assets, row.assetCode, row.holdAmount)),
-  column<Hold>('settledAmount', '实结额', row => display(props.assets, row.assetCode, row.settledAmount)),
+  amountColumn<Hold>('holdAmount', '预占额', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.holdAmount })),
+  amountColumn<Hold>('settledAmount', '实结额', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.settledAmount })),
   column<Hold>('expiresAt', '过期时间', row => localTime(row.expiresAt)),
   column<Hold>('settleTxId', '关联凭证', row => row.settleTxId ?? '—'),
   ...(can(p.release) ? [actions<Hold>(row => row.status === 'OPEN' ? [
     { label: '手动释放', destructive: true, run: () => openRelease(row) },
-  ] : [])] : []),
+  ] : [], true)] : []),
 ])
 </script>
 
 <template>
   <div class="space-y-3">
-    <FilterBar :busy="pending" @apply="apply" @reset="reset">
-      <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="w-36" />
-      <select v-model="filters.status" :class="fieldClass" aria-label="状态">
-        <option value="">全部状态</option><option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option>
-      </select>
-      <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="w-40" />
-    </FilterBar>
     <LoadError :message="error" :retry="table.refresh" />
     <DataTable :data="data?.items ?? []" :columns="columns" :get-row-id="idOf" :loading="pending" label="预占冻结">
+      <template #toolbar>
+        <form class="flex min-w-0 flex-wrap items-center gap-2" aria-label="筛选预占冻结" @submit.prevent="apply">
+          <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="h-8 w-24" />
+          <select v-model="filters.status" :class="cn(fieldClass, 'h-8 px-2')" aria-label="状态">
+            <option value="">全部状态</option><option v-for="status in statuses" :key="status" :value="status">{{ label(status) }}</option>
+          </select>
+          <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="h-8 w-32" />
+          <Button type="submit" variant="secondary" size="sm" :disabled="pending"><Search /> 查询</Button>
+          <Button type="button" variant="ghost" size="sm" @click="reset">重置</Button>
+        </form>
+      </template>
       <template #footer><TablePager v-bind="pager" @page="table.setPage" @size="table.setSize" /></template>
     </DataTable>
     <LedgerDialog v-if="releasing" v-model="releasing" title="确认手动释放" submit-label="确认释放" :disabled="!memo.trim()" :submit="release">

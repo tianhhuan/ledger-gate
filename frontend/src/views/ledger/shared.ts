@@ -1,9 +1,10 @@
 import { computed, h, ref, shallowRef } from 'vue'
 import type { ColumnDef } from '@tanstack/vue-table'
 import { useAdminData } from '@/composables/useAdminData'
+import LedgerAmountText from '@/components/shared/LedgerAmountText.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { Result, Schema } from '@/api/types'
-import { formatMinorAmount } from '@/utils/ledgerAmount'
+import { splitMinorAmount } from '@/utils/ledgerAmount'
 
 export type Asset = Schema<'LedgerAsset'>
 export type Account = Schema<'LedgerAccount'>
@@ -41,11 +42,27 @@ export const optional = (value: string) => value.trim() || undefined
 
 export function display(assets: Assets, assetCode: string, amount: string) {
   const asset = assets.find(item => item.assetCode === assetCode)
-  return asset ? formatMinorAmount(amount, asset.scale, asset.symbol ? asset.symbol + ' ' : undefined) : `${amount} 最小单位`
+  return asset ? splitMinorAmount(amount, asset.scale, asset.symbol).fullText : `${amount} 最小单位`
 }
 
 export function column<T>(id: string, header: string, render: (row: T) => string | ReturnType<typeof h>): ColumnDef<T> {
   return { id, header, enableSorting: false, cell: ({ row }) => render(row.original) }
+}
+
+export function amountColumn<T>(
+  id: string,
+  header: string,
+  assets: () => Assets,
+  read: (row: T) => { assetCode?: string; amount: string },
+  options?: Pick<InstanceType<typeof LedgerAmountText>['$props'], 'zeroAsDash' | 'emphasize' | 'tone'>,
+): ColumnDef<T> {
+  return {
+    ...column<T>(id, header, row => {
+      const { assetCode, amount } = read(row)
+      return h(LedgerAmountText, { ...options, amount, asset: assets().find(asset => asset.assetCode === assetCode) })
+    }),
+    meta: { align: 'right' },
+  }
 }
 
 export function useLedgerPage<Filter extends object, Item>(

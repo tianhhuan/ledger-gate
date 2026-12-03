@@ -17,8 +17,12 @@ export const auditBadge = (status: string) => h(StatusBadge, {
   label: status === 'SUCCESS' ? '成功' : '失败', colorTag: status === 'SUCCESS' ? 'success' : 'danger',
 })
 
-export function actions<T>(items: (row: T) => RowAction[]): ColumnDef<T> {
-  return { id: 'actions', header: '操作', enableSorting: false, enableHiding: false, cell: ({ row }) => h(RowActions, { actions: items(row.original) }) }
+export function actions<T>(items: (row: T) => RowAction[], collapseToMenu = false): ColumnDef<T> {
+  return {
+    id: 'actions', header: '操作', enableSorting: false, enableHiding: false,
+    meta: collapseToMenu ? { align: 'right' } : undefined,
+    cell: ({ row }) => h(RowActions, { actions: items(row.original), collapseToMenu }),
+  }
 }
 
 export function timeColumn<T extends { createdAt: string }>(label = '创建时间'): ColumnDef<T> {

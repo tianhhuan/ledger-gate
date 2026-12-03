@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, h, reactive, ref } from 'vue'
-import { Plus, ChevronRight, ChevronDown } from '@lucide/vue'
+import { ChevronRight, ChevronDown, Search } from '@lucide/vue'
 import type { ExpandedState } from '@tanstack/vue-table'
 import { ledger } from '@/api/ledger'
 import type { Query, Schema } from '@/api/types'
 import { dateBoundary, actions, fieldClass, idOf, timeColumn } from '@/lib/admin'
+import { cn } from '@/lib/utils'
 import { usePermission } from '@/composables/usePermission'
 import { useAdminData } from '@/composables/useAdminData'
 import { Button } from '@/components/ui/button'
@@ -12,12 +13,11 @@ import Input from '@/components/ui/input/Input.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import DataTable from '@/components/shared/DataTable.vue'
 import DateRangePicker from '@/components/shared/DateRangePicker.vue'
-import FilterBar from '@/components/shared/FilterBar.vue'
 import LoadError from '@/components/shared/LoadError.vue'
 import TablePager from '@/components/shared/TablePager.vue'
 import LedgerDialog from './LedgerDialog.vue'
 import PostingEditor from './PostingEditor.vue'
-import { badge, column, display, idempotencyKey, label, optional, permissions as p, postingTypes, useLedgerPage } from './shared'
+import { amountColumn, badge, column, idempotencyKey, label, optional, permissions as p, postingTypes, useLedgerPage } from './shared'
 import type { Assets, Transaction } from './shared'
 
 const props = defineProps<{ assets: Assets; assetsPending?: boolean }>()
@@ -53,6 +53,11 @@ function reset() {
 }
 
 const posting = ref(false)
+function openCreate() {
+  if (can(p.post)) posting.value = true
+}
+defineExpose({ openCreate })
+
 const reversing = ref(false)
 const target = ref<Transaction>()
 const memo = ref('')
@@ -83,15 +88,15 @@ const columns = computed(() => [
   column<Transaction>('reversal', '红冲', row => row.reversedByTxId ? `已红冲 · ${row.reversedByTxId}` : row.reversalOfTxId ? `原凭证 · ${row.reversalOfTxId}` : '—'),
   timeColumn<Transaction>('过账时间'),
   ...(can(p.reverse) ? [actions<Transaction>(row => row.txType === 'REVERSAL' || row.reversedByTxId
-    ? [] : [{ label: '红冲', destructive: true, run: () => openReverse(row) }])] : []),
+    ? [] : [{ label: '红冲', destructive: true, run: () => openReverse(row) }], true)] : []),
 ])
 type Entry = Schema<'LedgerTransactionEntry'>
 const entryColumns = computed(() => [
   column<Entry>('account', '账户编号', row => row.accountId),
   column<Entry>('asset', '资产', row => row.assetCode),
   column<Entry>('direction', '方向', row => badge(row.direction)),
-  column<Entry>('amount', '发生额', row => display(props.assets, row.assetCode, row.amount)),
-  column<Entry>('after', '余额快照', row => display(props.assets, row.assetCode, row.balanceAfter)),
+  amountColumn<Entry>('amount', '发生额', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.amount })),
+  amountColumn<Entry>('after', '余额快照', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.balanceAfter })),
   column<Entry>('memo', '备注', row => row.memo ?? '—'),
   timeColumn<Entry>('时间'),
 ])
@@ -99,18 +104,21 @@ const entryColumns = computed(() => [
 
 <template>
   <div class="space-y-3">
-    <div v-if="can(p.post)" class="flex justify-end"><Button @click="posting = true"><Plus /> 手工复式过账</Button></div>
     <template v-if="can(p.transactions)">
-      <FilterBar :busy="pending" @apply="apply" @reset="reset">
-        <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="w-36" />
-        <select v-model="filters.txType" :class="fieldClass" aria-label="凭证类型">
-          <option value="">全部凭证类型</option><option v-for="type in types" :key="type" :value="type">{{ label(type) }}</option>
-        </select>
-        <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="w-40" />
-        <DateRangePicker v-model="filters.dates" />
-      </FilterBar>
       <LoadError :message="error" :retry="table.refresh" />
       <DataTable v-model:expanded="expanded" :data="data?.items ?? []" :columns="columns" :get-row-id="idOf" :loading="pending" label="复式凭证">
+        <template #toolbar>
+          <form class="flex min-w-0 flex-wrap items-center gap-2" aria-label="筛选复式凭证" @submit.prevent="apply">
+            <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="h-8 w-24" />
+            <select v-model="filters.txType" :class="cn(fieldClass, 'h-8 px-2')" aria-label="凭证类型">
+              <option value="">全部凭证类型</option><option v-for="type in types" :key="type" :value="type">{{ label(type) }}</option>
+            </select>
+            <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="h-8 w-32" />
+            <DateRangePicker v-model="filters.dates" class="[&_input]:h-8 [&_button]:size-8" />
+            <Button type="submit" variant="secondary" size="sm" :disabled="pending"><Search /> 查询</Button>
+            <Button type="button" variant="ghost" size="sm" @click="reset">重置</Button>
+          </form>
+        </template>
         <template #details>
           <div class="space-y-2 bg-muted/30 p-3">
             <LoadError :message="detailError" :retry="detail.refresh" />

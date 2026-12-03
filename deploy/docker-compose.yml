@@ -4,8 +4,8 @@ services:
     command: ["--default-time-zone=+00:00"]
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-admin_platform}
-      MYSQL_USER: ${MYSQL_USER:-admin_platform}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ledger_gate}
+      MYSQL_USER: ${MYSQL_USER:-ledger_gate}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
       BOOTSTRAP_ADMIN_PASSWORD_HASH: ${BOOTSTRAP_ADMIN_PASSWORD_HASH:-}
     ports:
@@ -56,14 +56,14 @@ services:
     environment:
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-admin_platform}
-      MYSQL_USER: ${MYSQL_USER:-admin_platform}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ledger_gate}
+      MYSQL_USER: ${MYSQL_USER:-ledger_gate}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
       MYSQL_POOL_SIZE: ${MYSQL_POOL_SIZE:-12}
       REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-admin-platform:}
       APP_JWT_SECRET: ${APP_JWT_SECRET:-}
-      APP_LEDGER_EXTENSION_ENABLED: ${APP_LEDGER_EXTENSION_ENABLED:-false}
+      APP_LEDGER_EXTENSION_ENABLED: ${APP_LEDGER_EXTENSION_ENABLED:-true}
       APP_AI_GATEWAY_EXTENSION_ENABLED: ${APP_AI_GATEWAY_EXTENSION_ENABLED:-false}
       GW_MASTER_KEY: ${GW_MASTER_KEY:-}
       APP_DEMO_EXTENSION_ENABLED: ${APP_DEMO_EXTENSION_ENABLED:-false}

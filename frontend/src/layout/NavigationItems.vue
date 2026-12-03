@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ChevronDown } from '@lucide/vue'
-import { navIcon as icon } from '@/lib/navIcons'
+import { navIcon, resolveFallbackIconByPath } from '@/lib/navIcons'
 import type { NavNode } from '@/router/navigation'
 import { cn } from '@/lib/utils'
 
@@ -11,6 +11,19 @@ const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const closed = ref(new Set<string>())
 const matched = computed(() => new Set(route.matched.map(record => record.name)))
+const items = computed(() => props.nodes.map(node => {
+  const child = node.children?.[0]
+  if (node.type === 'DIR' && node.children?.length === 1 && child?.type === 'PAGE' && !child.children?.length) {
+    return { node: child, icon: leafIcon(child, node.icon) }
+  }
+  return { node, icon: node.type === 'DIR' ? navIcon(node.icon) : leafIcon(node, props.inheritedIcon) }
+}))
+
+function leafIcon(node: NavNode, inheritedIcon?: string | null) {
+  const key = node.icon || inheritedIcon
+  return key ? navIcon(key) : resolveFallbackIconByPath(node.path)
+}
+
 function toggle(id: string) {
   if (closed.value.has(id)) closed.value.delete(id)
   else closed.value.add(id)
@@ -24,13 +37,13 @@ watch(() => route.path, () => {
 
 <template>
   <ul class="space-y-1">
-    <li v-for="node in nodes" :key="node.id">
+    <li v-for="{ node, icon } in items" :key="node.id">
       <template v-if="node.type === 'DIR'">
         <button v-if="!collapsed" type="button" :aria-expanded="!closed.has(node.id)"
           class="flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
           @click="toggle(node.id)"
         >
-          <component :is="icon(node.icon)" class="size-4 shrink-0" aria-hidden="true" />
+          <component :is="icon" class="size-4 shrink-0" aria-hidden="true" />
           <span class="flex-1 truncate">{{ node.title }}</span>
           <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="{ '-rotate-90': closed.has(node.id) }" aria-hidden="true" />
         </button>
@@ -49,7 +62,7 @@ watch(() => route.path, () => {
           )"
           @click="event => { void navigate(event); emit('navigate') }"
         >
-          <component v-if="collapsed || node.icon" :is="icon(node.icon ?? inheritedIcon)" class="size-4 shrink-0" aria-hidden="true" />
+          <component :is="icon" class="size-4 shrink-0" aria-hidden="true" />
           <span v-if="!collapsed" class="truncate">{{ node.title }}</span>
         </a>
       </RouterLink>

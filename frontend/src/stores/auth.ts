@@ -4,7 +4,7 @@ import { coreApi } from '@/api/core'
 import type { Schema } from '@/api/types'
 import { readStorage, writeStorage } from '@/lib/storage'
 
-const storageKey = 'eladmin.session'
+const storageKey = 'ledgergate.session'
 
 export const useAuthStore = defineStore('auth', () => {
   const tokens = shallowRef(readStorage<Schema<'Tokens'>>(storageKey))

@@ -1,10 +1,10 @@
-# 10 分钟新增一个全栈业务模块
+# 为 LedgerGate 新增一个全栈业务模块
 
-下面把随仓库提供的只读便签挂到管理端导航。示例 API 已放在 OpenAPI 中，后端默认关闭。你可以沿用这些步骤替换模块名和业务逻辑。
+LedgerGate 通过 Java SPI 装配模块。单机和部署示例默认启用 `ledger-extension`，`ai-gateway` 是按需启用的官方计量参考扩展。下面用默认关闭的只读便签演示如何注册 API、权限和工作台页面。
 
 ## 第 1 步 · 追加 SQL 迁移
 
-按当前已提交的迁移版本选择下一个编号，例如 `db/migrations/V003__demo_note_menu.sql`。示例读取固定内容，迁移只创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。
+按当前已提交的迁移版本选择下一个编号，例如 `db/migrations/V011__demo_note_menu.sql`。示例读取固定内容，迁移只创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。
 
 ```sql
 INSERT INTO sys_menu (type, title, route_name, path, icon)

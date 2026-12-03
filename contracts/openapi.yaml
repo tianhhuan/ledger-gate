@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Admin Platform API
+  title: LedgerGate API
   version: 1.5.0
   description: 管理 API 位于 /api/v1，服务探针位于根路径。JSON 字段采用 camelCase，数据库列采用对应的 snake_case。外部响应直接返回实体或集合。除公开接口和 SSE 外，使用
     Bearer 访问令牌。

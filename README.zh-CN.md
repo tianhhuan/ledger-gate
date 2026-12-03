@@ -1,24 +1,23 @@
-# Ledger Gate
+# LedgerGate
 
 [English](README.md)
 
-Ledger Gate 是 Reactive AI 模型网关、复式账本和 FinOps 控制面。项目包含 Vue 3 后台管理台，提供 RBAC、组织数据范围、会话、审计与实时监控。
+LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与模块化计量网关，基于 Java 21 和 Vert.x 5。
 
-- **模型网关。** Java 21 和 Vert.x 5 提供 Reactive HTTP、MySQL 和 Redis 访问。统一中间表示支持 OpenAI、Anthropic、Gemini 客户端协议与上游协议互译。流式响应、Responses、音频和媒体能力取决于具体模型和端点。
-- **复式账本。** `ledger-core` 的领域逻辑无框架依赖，MySQL 适配层使用 Vert.x 和 Jackson。复式记账、预占和结算使用无损整数，1 美元等于 1,000,000,000 `USD_NANO`。计量支持输入、输出、缓存命中、缓存写入和推理 Token 五个维度。
-- **FinOps。** 项目归集成本并执行预算约束，账单支持 CSV 流式导出，告警 Webhook 凭据加密保存，定时对账核对网关用量与账本分录。
-- **密钥治理。** 网关 Key 支持来源 CIDR、路由白名单和轮换宽限期内的双活。Redis Lua 管理独立的 HTTP 并发槽及其租约。
-- **可观测性。** 网关透传 W3C `traceparent`，实现审计关联，并提供无需指标 SDK、带认证的 OpenMetrics `/metrics`。
+- **可独立嵌入的账本内核。** `ledger-core` 的领域逻辑零框架依赖，可脱离 LedgerGate 应用独立嵌入。MySQL 适配层使用 Vert.x 和 Jackson。复式记账、预占和结算使用精确整数。
+- **零 ORM 的纯响应式技术栈。** 使用 Vert.x 处理 HTTP 和异步 MySQL、Redis 访问，结合参数化 SQL 和版本化迁移。
+- **开箱即用的金融工作台。** Apple 风格的极简 Vue 3 工作台覆盖账户、对账单、凭证、预占与对账，提供 RBAC 及四级 `DataScope`（`ALL`、`DEPT`、`CUSTOM`、`SELF`）。
+- **官方旗舰 AI 网关参考扩展。** 默认关闭的 `ai-gateway` 展示模型用量如何在生产中以九位小数精度计量和结算。1 `USD_NANO` 等于十亿分之一美元，也就是 0.000000001 美元。网关支持 OpenAI、Anthropic 和 Gemini 部分操作的跨协议路由，并提供预算约束、对账、密钥治理和带认证的 OpenMetrics。
 
 ## 单机快速启动
 
 安装 Java 21、Maven 3.9+、用于前端构建的 Node.js 20.19+ 或 22.12+、MySQL 8 服务端及命令行客户端、Redis 7+、OpenSSL 和 Apache `htpasswd`。运行 TypeScript 单测时使用 Node.js 22.18+ 或 24。在回环地址启动 MySQL 和 Redis。
 
-1. 用本机 MySQL 管理员创建数据库和应用账号，将自选密码同步写入 `.env`。
+1. 用本机 MySQL 管理员创建数据库和应用账号。执行 SQL 前，将 `CHANGE_ME_MYSQL_PASSWORD` 替换为自选密码，并在 `.env` 中使用相同密码。
 
    ```sql
    CREATE DATABASE ledger_gate CHARACTER SET utf8mb4;
-   CREATE USER 'ledger_gate'@'127.0.0.1' IDENTIFIED BY 'replace-with-local-database-password';
+   CREATE USER 'ledger_gate'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME_MYSQL_PASSWORD';
    GRANT ALL PRIVILEGES ON ledger_gate.* TO 'ledger_gate'@'127.0.0.1';
    ```
 
@@ -26,8 +25,7 @@ Ledger Gate 是 Reactive AI 模型网关、复式账本和 FinOps 控制面。�
 
    ```bash
    (umask 077 && cp .env.example .env)
-   printf '\nAPP_JWT_SECRET=%s\nGW_MASTER_KEY=%s\n' \
-     "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" >> .env
+   printf '\nAPP_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
    printf "\nBOOTSTRAP_ADMIN_PASSWORD_HASH='%s'\n" \
      "$(htpasswd -nB -C 12 admin | cut -d: -f2-)" >> .env
    set -a
@@ -39,7 +37,7 @@ Ledger Gate 是 Reactive AI 模型网关、复式账本和 FinOps 控制面。�
 
    在 `.env` 中对包含 shell 特殊字符的值加引号。迁移脚本顺序执行 `V001` 至 `V010` 并记录各自的 SHA-256。初始管理员密码哈希仅用于 `V002`。
 
-3. 在同一终端构建并启动后端。网关进程从已导出的环境变量读取 `GW_MASTER_KEY`。
+3. 在同一终端构建并启动后端。
 
    ```bash
    mvn -B -f backend/pom.xml -pl core-app -am -DskipTests package
@@ -53,7 +51,15 @@ Ledger Gate 是 Reactive AI 模型网关、复式账本和 FinOps 控制面。�
    npm --prefix frontend run dev
    ```
 
-   打开 `http://localhost:5173`，使用 `admin` 登录并填写页面验证码。在管理台设置上游、路由及 Key。模型请求发往 `http://127.0.0.1:8080`，Vite 默认也将管理 API 转发到该端口。部署构建后的前端时，可选用 `deploy/nginx.conf`，其上游默认使用同一地址。
+   打开 `http://localhost:5173`，使用 `admin` 登录并填写页面验证码。从侧栏进入账本工作台。Vite 默认将管理 API 转发到 `http://127.0.0.1:8080`。部署构建后的前端时，可选用 `deploy/nginx.conf`，其上游默认使用同一地址。
+
+## 按需启用 AI 网关
+
+根目录与部署示例默认启用 `ledger-extension`，关闭 `ai-gateway` 和 demo 扩展。使用单机快速启动时，在 `.env` 中设置 `APP_AI_GATEWAY_EXTENSION_ENABLED=true`，保持 `APP_LEDGER_EXTENSION_ENABLED=true`，并为 `GW_MASTER_KEY` 独立生成密钥（`openssl rand -base64 32`）。按第 2 步重新加载并导出 `.env` 后重启后端。使用 Compose 时，在部署环境文件中设置相同变量并重建后端服务。启用后在网关控制台配置上游、路由及 Key，单机模式的模型请求发往 `http://127.0.0.1:8080`。
+
+## v1.6.0 路线预告
+
+计划提供声明式记账模板、完善过期 `Hold` 的自动释放、会计期间封账及动态模组能力探测。
 
 ## 模块目录
 
@@ -76,12 +82,15 @@ Ledger Gate 是 Reactive AI 模型网关、复式账本和 FinOps 控制面。�
 | `REDIS_URL`、`REDIS_KEY_PREFIX` | 示例为 `redis://127.0.0.1:6379` 和 `ledger-gate:`。Redis 密码含 URI 保留字符时需编码。 |
 | `HTTP_HOST`、`HTTP_PORT`、`VITE_BACKEND_URL` | 本机示例绑定 `127.0.0.1:8080`。变更后端地址后同步更新 Vite 代理。 |
 | `APP_JWT_SECRET`、`BOOTSTRAP_ADMIN_PASSWORD_HASH` | 独立生成的至少 32 字节 JWT 密钥及初始化管理员用的 BCrypt 哈希。 |
-| `APP_LEDGER_EXTENSION_ENABLED`、`APP_AI_GATEWAY_EXTENSION_ENABLED` | 单机范例同时启用，网关依赖账本扩展。 |
-| `GW_MASTER_KEY` | 将独立生成的 32 字节随机值按 Base64 编码，通过进程环境注入。 |
+| `APP_LEDGER_EXTENSION_ENABLED`、`APP_AI_GATEWAY_EXTENSION_ENABLED` | 两个示例均启用账本并关闭网关。网关依赖账本扩展。 |
+| `APP_DEMO_EXTENSION_ENABLED` | 两个示例均关闭。 |
+| `GW_MASTER_KEY` | 启用网关时必填。将独立生成的 32 字节随机值按 Base64 编码，通过进程环境注入。 |
 | `APP_AI_GATEWAY_EXTENSION_TRUSTED_PROXIES` | v1.5.0 新增，逗号分隔的可信代理 CIDR，留空时使用直连对端。 |
 | `APP_AI_GATEWAY_EXTENSION_CONCURRENCY_LEASE_MS` | v1.5.0 新增，默认 `600000` 毫秒，范围 1000–3600000 毫秒。 |
 | `APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN` | v1.5.0 新增，留空禁用 `/metrics`，抓取需配置随机 Bearer Token。 |
 | `APP_AI_GATEWAY_EXTENSION_ALERT_EVAL_INTERVAL_MS`、`APP_AI_GATEWAY_EXTENSION_RECONCILE_INTERVAL_MS` | 分别默认 `60000` 和 `3600000` 毫秒，填零关闭对应调度。 |
+
+单机与 Compose 示例均使用 `ledger_gate` 作为库名和数据库用户名。已有 Compose 数据库应在部署环境中继续使用原有的 `MYSQL_DATABASE` 和 `MYSQL_USER`。若要更新种子数据写入的站点名，在管理台的系统配置中将 `site.name` 设为 `LedgerGate`。
 
 ## 安全与开发
 

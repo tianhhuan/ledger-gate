@@ -27,3 +27,48 @@ export function parseDisplayAmountToMinor(displayStr: string, scale: number): st
   if (signed < min || signed > max) throw new RangeError('金额超出有符号 64 位整数范围')
   return signed.toString()
 }
+
+export interface SplitMinorAmount {
+  sign: '' | '-'
+  symbol: string
+  symbolNeedsSpace: boolean
+  integerPart: string
+  majorFraction: string
+  minorFraction: string
+  isZero: boolean
+  fullText: string
+}
+
+export function splitMinorAmount(
+  minorStr: string,
+  scale: number,
+  symbol = '',
+  primaryFractionDigits = 2,
+): SplitMinorAmount {
+  const factor = factorFor(scale)
+  if (/^-?[0-9]+$/.exec(minorStr)?.[0] !== minorStr) throw new TypeError('最小单位金额必须为整数字符串')
+  if (primaryFractionDigits < 0 || primaryFractionDigits % 1 !== 0) throw new RangeError('主精度位数必须为非负整数')
+
+  const value = BigInt(minorStr)
+  const sign = value < 0n ? '-' : ''
+  const absolute = value < 0n ? -value : value
+  const whole = (absolute / factor).toString()
+  const fraction = scale ? (absolute % factor).toString().padStart(scale, '0') : ''
+  const unit = symbol.trim()
+  const symbolNeedsSpace = [...unit].length > 1
+  const decimal = whole + (scale ? '.' + fraction : '')
+  const fullText = symbolNeedsSpace && scale === 0
+    ? sign + decimal + ' ' + unit
+    : sign + unit + (symbolNeedsSpace ? ' ' : '') + decimal
+
+  return {
+    sign,
+    symbol: unit,
+    symbolNeedsSpace,
+    integerPart: whole.replace(/\B(?=([0-9]{3})+(?![0-9]))/g, ','),
+    majorFraction: scale ? '.' + fraction.slice(0, primaryFractionDigits) : '',
+    minorFraction: fraction.slice(primaryFractionDigits),
+    isZero: value === 0n,
+    fullText,
+  }
+}

@@ -1,4 +1,4 @@
-import { Activity, BellRing, BookOpen, Building2, ClipboardList, Cloud, Cpu, FileText, KeyRound, LayoutDashboard, ListTree, ReceiptText, Settings, Shield, Terminal, Users, Wallet } from '@lucide/vue'
+import { Activity, BellRing, BookOpen, Building2, ClipboardCheck, ClipboardList, Cloud, Cpu, FileText, KeyRound, LayoutDashboard, ListTree, ReceiptText, Settings, Shield, Terminal, Users, Wallet } from '@lucide/vue'
 import type { Component } from 'vue'
 
 export const navIcons: Record<string, Component> = {
@@ -9,4 +9,8 @@ export const navIcons: Record<string, Component> = {
 }
 export function navIcon(key?: string | null) {
   return key && Object.hasOwn(navIcons, key) ? navIcons[key] : FileText
+}
+
+export function resolveFallbackIconByPath(path?: string) {
+  return path === '/gw/approvals' ? ClipboardCheck : FileText
 }

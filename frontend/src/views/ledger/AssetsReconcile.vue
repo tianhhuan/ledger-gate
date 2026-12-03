@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Plus, Scale, CircleCheck, CircleAlert } from '@lucide/vue'
+import { Scale, CircleCheck, CircleAlert } from '@lucide/vue'
 import { z } from 'zod'
 import { ledger } from '@/api/ledger'
 import type { Schema } from '@/api/types'
@@ -13,7 +13,7 @@ import DataTable from '@/components/shared/DataTable.vue'
 import LoadError from '@/components/shared/LoadError.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import LedgerDialog from './LedgerDialog.vue'
-import { column, display, optional, permissions as p } from './shared'
+import { amountColumn, column, optional, permissions as p } from './shared'
 import type { Asset, Assets } from './shared'
 
 const props = defineProps<{ assets: Assets; assetsPending?: boolean }>()
@@ -36,6 +36,11 @@ function openEditor(asset?: Asset) {
   if (asset) form.enabled = !asset.enabled
   editing.value = true
 }
+function openCreate() {
+  if (can(p.assetWrite)) openEditor()
+}
+defineExpose({ openCreate })
+
 async function saveAsset() {
   if (selected.value) await ledger.updateAsset(selected.value, { enabled: form.enabled })
   else {
@@ -51,7 +56,7 @@ const columns = computed(() => [
   column<Asset>('scale', '小数精度', asset => String(asset.scale)),
   column<Asset>('symbol', '符号', asset => asset.symbol ?? '—'),
   column<Asset>('enabled', '状态', asset => enabledBadge(asset.enabled)),
-  ...(can(p.assetWrite) ? [actions<Asset>(asset => [{ label: asset.enabled ? '停用' : '启用', run: () => openEditor(asset) }])] : []),
+  ...(can(p.assetWrite) ? [actions<Asset>(asset => [{ label: asset.enabled ? '停用' : '启用', run: () => openEditor(asset) }], true)] : []),
 ])
 
 const ledgerCode = ref('')
@@ -84,35 +89,29 @@ type Trial = Schema<'LedgerTrialBalanceResult'>
 type Mismatch = Schema<'LedgerAccountMismatch'>
 const trialColumns = computed(() => [
   column<Trial>('assetCode', '资产', row => row.assetCode),
-  column<Trial>('totalDebit', '借方合计', row => display(props.assets, row.assetCode, row.totalDebit)),
-  column<Trial>('totalCredit', '贷方合计', row => display(props.assets, row.assetCode, row.totalCredit)),
-  column<Trial>('diff', '差额', row => display(props.assets, row.assetCode, row.diff)),
+  amountColumn<Trial>('totalDebit', '借方合计', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.totalDebit })),
+  amountColumn<Trial>('totalCredit', '贷方合计', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.totalCredit })),
+  amountColumn<Trial>('diff', '差额', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.diff }), { tone: 'negative', zeroAsDash: true }),
 ])
 const mismatchColumns = computed(() => [
   column<Mismatch>('accountId', '账户编号', row => row.accountId),
   column<Mismatch>('assetCode', '资产', row => row.assetCode),
-  column<Mismatch>('expected', '重算值', row => display(props.assets, row.assetCode, row.expected)),
-  column<Mismatch>('actual', '账面值', row => display(props.assets, row.assetCode, row.actual)),
-  column<Mismatch>('diff', '差额', row => display(props.assets, row.assetCode, row.diff)),
+  amountColumn<Mismatch>('expected', '重算值', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.expected })),
+  amountColumn<Mismatch>('actual', '账面值', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.actual })),
+  amountColumn<Mismatch>('diff', '差额', () => props.assets, row => ({ assetCode: row.assetCode, amount: row.diff }), { tone: 'negative' }),
 ])
 </script>
 
 <template>
-  <div class="space-y-5">
-    <section v-if="can([p.assets, p.assetWrite], 'any')" class="space-y-3">
-      <header class="flex items-center justify-between gap-3">
-        <h2 class="text-lg font-semibold">账本资产</h2>
-        <Button v-if="can(p.assetWrite)" @click="openEditor()"><Plus /> 新增资产</Button>
-      </header>
-      <DataTable v-if="can(p.assets)" :data="assets" :columns="columns" :get-row-id="row => row.assetCode" :loading="assetsPending" label="账本资产" />
-    </section>
+  <div class="space-y-3">
+    <DataTable v-if="can(p.assets)" :data="assets" :columns="columns" :get-row-id="row => row.assetCode" :loading="assetsPending" label="账本资产" />
 
     <Card v-if="can(p.reconcile)">
       <CardHeader><CardTitle>账实自洽对账</CardTitle></CardHeader>
       <CardContent class="space-y-4">
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="reconcile">
           <label class="grid gap-1.5 text-sm">账套<Input v-model="ledgerCode" placeholder="输入账套编码" maxlength="64" /></label>
-          <Button type="submit" :disabled="pending || !ledgerCode.trim()"><Scale /> {{ pending ? '对账中…' : '立即对账' }}</Button>
+          <Button type="submit" variant="secondary" :disabled="pending || !ledgerCode.trim()"><Scale /> {{ pending ? '对账中…' : '立即对账' }}</Button>
         </form>
         <LoadError :message="error" />
         <template v-if="result">
@@ -121,14 +120,16 @@ const mismatchColumns = computed(() => [
             <span>{{ checkedLedger }} · {{ localTime(result.checkedAt) }}</span>
           </div>
           <div class="grid gap-3 md:grid-cols-3">
-            <div v-for="check in checks" :key="check.title" class="rounded-xl border border-border bg-background/60 p-4">
+            <div v-for="check in checks" :key="check.title" class="rounded-xl border border-border bg-muted/35 p-3">
               <component :is="check.ok ? CircleCheck : CircleAlert" :class="check.ok ? 'text-success' : 'text-danger'" class="mb-2 size-5" />
               <h3 class="font-medium">{{ check.title }}</h3>
               <p class="mt-1 text-sm text-muted-foreground">{{ check.ok ? '通过' : `${check.count} 项差异` }}</p>
             </div>
           </div>
-          <details v-if="trialDifferences.length" open class="space-y-2"><summary class="cursor-pointer text-sm font-medium">试算差异</summary>
-            <DataTable :data="trialDifferences" :columns="trialColumns" :get-row-id="row => row.assetCode" label="试算差异" />
+          <details v-if="result.trialBalanceResults.length" :open="trialDifferences.length > 0" class="space-y-2">
+            <summary class="cursor-pointer text-sm font-medium">{{ trialDifferences.length ? '试算差异' : '试算明细' }}</summary>
+            <DataTable :data="trialDifferences.length ? trialDifferences : result.trialBalanceResults" :columns="trialColumns"
+              :get-row-id="row => row.assetCode" :label="trialDifferences.length ? '试算差异' : '试算明细'" />
           </details>
           <details v-if="result.balanceMismatches.length" open class="space-y-2"><summary class="cursor-pointer text-sm font-medium">账户余额差异</summary>
             <DataTable :data="result.balanceMismatches" :columns="mismatchColumns" :get-row-id="row => row.accountId" label="账户余额差异" />

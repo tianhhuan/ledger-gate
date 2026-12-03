@@ -1,10 +1,10 @@
 name: Bug report
-description: Report unexpected behavior in Ledger Gate.
+description: Report unexpected behavior in LedgerGate.
 body:
   - type: input
     id: version
     attributes:
-      label: Ledger Gate version
+      label: LedgerGate version
     validations:
       required: true
   - type: textarea
