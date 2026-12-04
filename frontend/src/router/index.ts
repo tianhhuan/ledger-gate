@@ -5,6 +5,7 @@ import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { usePermissionStore } from '@/stores/permission'
 import { useDictStore } from '@/stores/dict'
+import { useModuleStore } from '@/stores/modules'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -36,12 +37,14 @@ export function createAppRouter(pinia: Pinia) {
   })
   const auth = useAuthStore(pinia)
   const permissions = usePermissionStore(pinia)
+  const modules = useModuleStore(pinia)
   const dicts = useDictStore(pinia)
   const loginTarget = (redirect: string) => ({ name: 'login', query: { redirect: safeRedirect(redirect) }, replace: true })
   let loadingUser: Promise<void> | undefined
 
   watch(() => auth.sessionId, () => {
     permissions.clear()
+    modules.reset()
     dicts.clear()
     loadingUser = undefined
   }, { flush: 'sync' })

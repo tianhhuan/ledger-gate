@@ -17,6 +17,8 @@ export const permissions = {
   accounts: 'ledger:account:read', accountWrite: 'ledger:account:write',
   transactions: 'ledger:tx:read', post: 'ledger:tx:post', reverse: 'ledger:tx:reverse',
   holds: 'ledger:hold:read', release: 'ledger:hold:manage', reconcile: 'ledger:reconcile:run',
+  rules: 'ledger:rule:read', ruleWrite: 'ledger:rule:write', ruleExecute: 'ledger:rule:execute',
+  periods: 'ledger:period:read', periodManage: 'ledger:period:manage',
 } as const
 
 export const accountTypes = ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'] as const

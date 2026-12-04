@@ -4,6 +4,7 @@ import io.adminplatform.api.AdminExtension;
 import io.adminplatform.api.AuthCommands;
 import io.adminplatform.api.DomainEvent;
 import io.adminplatform.api.ExtensionContext;
+import io.adminplatform.api.ModuleRegistry;
 import io.adminplatform.api.SseTicketService;
 import io.adminplatform.http.Contract;
 import io.adminplatform.http.HttpVerticle;
@@ -53,6 +54,7 @@ public final class Main {
     }
 
     public static Future<Running> start(AppConfig config, List<AdminExtension> extensions) {
+        var modules = new ModuleRegistry(extensions, config.enabledExtensionFlags());
         var plugins = extensions.stream().filter(extension -> {
             String flag = extension.enableFlag();
             return flag == null || config.enabledExtensionFlags().contains(flag);
@@ -66,13 +68,14 @@ public final class Main {
         var extensionSettings = new HashMap<>(config.extensionSettings());
         extensionSettings.put("REDIS_KEY_PREFIX", config.security().redisPrefix());
         var extensionContext = new ExtensionContext(extensionSettings);
+        extensionContext.registerService(ModuleRegistry.class, modules);
         extensionContext.registerService(Vertx.class, vertx);
         extensionContext.registerService(Pool.class, pool);
         var redis = Redis.createClient(vertx, config.security().redisUri());
         extensionContext.registerService(Redis.class, redis);
         var store = new RedisStore(redis, config.security().redisPrefix());
         var workers = new CryptoWorkers(config.security().workers(), config.security().workerQueue(), config.security().bcryptCost());
-        var users = new UserRepository(pool, vertx.eventBus());
+        var users = new UserRepository(pool, vertx.eventBus(), modules);
         var configs = new ConfigRepository(pool);
         var sessions = new Sessions(store, config.security().singleSession());
         var auth = new Authentication(vertx, config.security(), store, sessions, users, configs::authenticationSettings, workers);
@@ -117,7 +120,7 @@ public final class Main {
         var auditConsumer = new AuditConsumer(vertx, audit);
         var readiness = new Readiness(new SchemaBaseline(pool), store);
         var operations = new Operations(users, new RoleRepository(pool), new MenuRepository(pool), new DeptRepository(pool),
-                new DictRepository(pool), configs, audit, new DashboardRepository(pool), auth, sessions, workers, hub, readiness);
+                new DictRepository(pool), configs, audit, new DashboardRepository(pool), auth, sessions, workers, hub, readiness, modules);
         var registered = new java.util.ArrayList<Future<?>>();
         registered.add(consumer.completion());
         registered.add(auditConsumer.ready());

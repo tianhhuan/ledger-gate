@@ -3,6 +3,7 @@ package io.adminplatform.http;
 import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.AuthCommands;
+import io.adminplatform.api.ModuleRegistry;
 import io.adminplatform.api.PageQuery;
 import io.adminplatform.api.WriteCommand;
 import io.adminplatform.persistence.*;
@@ -32,11 +33,12 @@ public final class Operations {
     private final CryptoWorkers workers;
     private final EventStreams streams;
     private final Readiness readiness;
+    private final ModuleRegistry modules;
 
     public Operations(UserRepository users, RoleRepository roles, MenuRepository menus, DeptRepository departments,
                       DictRepository dictionaries, ConfigRepository configs, AuditLogRepository audit,
                       DashboardRepository dashboard, Authentication auth, Sessions sessions, CryptoWorkers workers,
-                      EventHub hub, Readiness readiness) {
+                      EventHub hub, Readiness readiness, ModuleRegistry modules) {
         this.users = users;
         this.roles = roles;
         this.menus = menus;
@@ -50,6 +52,7 @@ public final class Operations {
         this.workers = workers;
         this.streams = new EventStreams(auth, hub);
         this.readiness = readiness;
+        this.modules = modules;
     }
 
     Authentication auth() { return auth; }
@@ -122,7 +125,7 @@ public final class Operations {
             case "replaceRole", "updateRole" -> auth.changeRbac(() -> roles.save(actor, param(params, "roleId"), body));
             case "deleteRole" -> auth.changeRbac(() -> roles.delete(actor, param(params, "roleId")));
             case "assignRoleMenus" -> auth.changeRbac(() -> roles.assignMenus(actor, param(params, "roleId"), body.ids("menuIds")));
-            case "getNavigation" -> menus.navigation(actor);
+            case "getNavigation" -> menus.navigation(actor, modules.enabledKeys());
             case "getMenuTree" -> menus.tree();
             case "listMenus" -> menus.list(page);
             case "getMenu" -> menus.get(param(params, "menuId"));
@@ -151,6 +154,12 @@ public final class Operations {
             }
             case "listMonitorEvents" -> Future.succeededFuture(streams.list(page));
             case "issueEventTicket" -> auth.ticket(identity);
+            case "listSystemModules" -> Future.succeededFuture(new JsonObject().put("items",
+                    new JsonArray(modules.modules().stream().map(module -> new JsonObject()
+                            .put("key", module.key()).put("name", module.name()).put("version", module.version())
+                            .put("description", module.description()).put("enabled", module.enabled())
+                            .put("builtin", module.builtin()).put("enableFlag", module.enableFlag())
+                            .put("dependencies", new JsonArray(module.dependencies()))).toList())));
             case "listPublicConfigs" -> configs.publicValues();
             case "listAdminConfigs" -> configs.list(page);
             case "updateAdminConfig" -> configs.update(actor.id(), param(params, "configKey"), body.text("configValue"));

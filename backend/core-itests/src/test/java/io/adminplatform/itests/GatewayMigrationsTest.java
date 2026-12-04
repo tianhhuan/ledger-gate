@@ -33,6 +33,8 @@ final class GatewayMigrationsTest {
                     VALUES ('V009 key', 'PERSONAL', SHA2('v009-test-key', 256), 'test', 1, 1, JSON_ARRAY(), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
                     """).execute());
             env.migrate(10, true);
+            env.migrate(11, true);
+            assertModuleBackfill(env);
 
             var expected = new ArrayList<JsonObject>();
             Path root = ContractTest.root();
@@ -44,18 +46,20 @@ final class GatewayMigrationsTest {
                             .put("checksum", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))));
                 }
             }
-            assertEquals(10, expected.size());
+            assertEquals(11, expected.size());
             assertEquals(expected, history(env));
 
             // Take a snapshot after changing the seed data to ensure replay preserves operator edits.
             await(env.setup.query("UPDATE gw_dept_quota_policy SET self_key_max_rpm=13 WHERE dept_id=0").execute());
             var seedBefore = seeds(env);
             for (int version = 5; version <= 9; version++) env.migrate(version, false);
+            env.migrate(11, false);
+            assertModuleBackfill(env);
             assertEquals(expected, history(env));
             assertEquals(seedBefore, seeds(env));
 
             var spec = new JsonObject(new Yaml().<java.util.Map<String, Object>>load(Files.readString(root.resolve("contracts/openapi.yaml"))));
-            assertEquals("1.5.1", spec.getJsonObject("info").getString("version"));
+            assertEquals("1.6.0", spec.getJsonObject("info").getString("version"));
             var schemas = spec.getJsonObject("components").getJsonObject("schemas");
             int targetLength = schemas.getJsonObject("GwRouteTargetWrite").getJsonObject("properties")
                     .getJsonObject("upstreamModel").getInteger("maxLength");
@@ -84,6 +88,26 @@ final class GatewayMigrationsTest {
             assertEquals("NO", column(env, "gw_media_job", "request_id").getString("IS_NULLABLE"));
             assertEquals("NO", column(env, "gw_media_job", "trace_id").getString("IS_NULLABLE"));
         }
+    }
+
+    private static void assertModuleBackfill(TestEnvironment env) throws Exception {
+        assertEquals("core", env.sqlString("SELECT module_key FROM sys_menu WHERE route_name='Dashboard'"));
+        assertEquals("ledger", env.sqlString("SELECT module_key FROM sys_menu WHERE route_name='LedgerCenter'"));
+        assertEquals("ledger", env.sqlString("SELECT module_key FROM sys_menu WHERE permission='ledger:account:read'"));
+        assertEquals("ai-gateway", env.sqlString("SELECT module_key FROM sys_menu WHERE route_name='AiGateway'"));
+        assertEquals("ai-gateway", env.sqlString("""
+                SELECT m.module_key FROM sys_menu m JOIN sys_menu parent ON parent.id=m.parent_id
+                WHERE m.route_name='GwDashboard' AND m.type='PAGE' AND parent.route_name='AiGateway'
+                """));
+        assertEquals("0", env.sqlString("""
+                SELECT COUNT(*) FROM sys_menu WHERE permission LIKE 'gw:%' AND module_key<>'ai-gateway'
+                """));
+        assertNotEquals("0", env.sqlString("""
+                SELECT COUNT(*) FROM sys_menu m JOIN sys_menu parent ON parent.id=m.parent_id
+                JOIN sys_menu root ON root.id=parent.parent_id
+                WHERE m.type='BUTTON' AND parent.type='PAGE' AND root.route_name='AiGateway'
+                  AND m.module_key='ai-gateway'
+                """));
     }
 
     private static Row column(TestEnvironment env, String table, String name) throws Exception {

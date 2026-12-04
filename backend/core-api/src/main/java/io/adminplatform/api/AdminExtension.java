@@ -6,12 +6,22 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.Set;
+import java.util.UUID;
 
 public interface AdminExtension {
+    /** Provides a class-specific identity for providers without explicit metadata. */
+    default ModuleDescriptor descriptor() {
+        Class<?> provider = getClass();
+        String key = "extension-" + UUID.nameUUIDFromBytes(provider.getName().getBytes(StandardCharsets.UTF_8));
+        String name = provider.getSimpleName();
+        return new ModuleDescriptor(key, name.isEmpty() ? provider.getName() : name, "0.0.0", "", List.of());
+    }
+
     /** A null flag leaves the extension enabled; a named flag opts in. */
     default String enableFlag() { return null; }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Search } from '@lucide/vue'
+import { Search, Timer } from '@lucide/vue'
+import { toast } from 'vue-sonner'
 import { ledger } from '@/api/ledger'
 import type { Query } from '@/api/types'
 import { actions, fieldClass, idOf, localTime } from '@/lib/admin'
@@ -28,6 +29,20 @@ function apply() {
 function reset() {
   Object.assign(filters, initial())
   table.apply()
+}
+
+const expiring = ref(false)
+async function releaseOverdue() {
+  expiring.value = true
+  try {
+    const { releasedCount } = await ledger.expireOverdueLedgerHolds()
+    toast.success(`本次释放 ${releasedCount} 笔过期预占`)
+    table.refresh()
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '释放过期预占失败')
+  } finally {
+    expiring.value = false
+  }
 }
 
 const releasing = ref(false)
@@ -65,7 +80,10 @@ const columns = computed(() => [
 <template>
   <div class="space-y-3">
     <LoadError :message="error" :retry="table.refresh" />
-    <DataTable :data="data?.items ?? []" :columns="columns" :get-row-id="idOf" :loading="pending" label="预占冻结">
+    <Button v-if="can(p.release) && !can(p.holds)" type="button" :disabled="expiring" @click="releaseOverdue">
+      <Timer /> {{ expiring ? '释放中…' : '释放过期预占' }}
+    </Button>
+    <DataTable v-if="can(p.holds)" :data="data?.items ?? []" :columns="columns" :get-row-id="idOf" :loading="pending" label="预占冻结">
       <template #toolbar>
         <form class="flex min-w-0 flex-wrap items-center gap-2" aria-label="筛选预占冻结" @submit.prevent="apply">
           <Input v-model="filters.ledgerCode" aria-label="账套" placeholder="账套" maxlength="64" class="h-8 w-24" />
@@ -75,6 +93,9 @@ const columns = computed(() => [
           <Input v-model="filters.bizRefId" aria-label="业务单号" placeholder="业务单号" maxlength="128" class="h-8 w-32" />
           <Button type="submit" variant="secondary" size="sm" :disabled="pending"><Search /> 查询</Button>
           <Button type="button" variant="ghost" size="sm" @click="reset">重置</Button>
+          <Button v-if="can(p.release)" type="button" variant="outline" size="sm" :disabled="expiring" @click="releaseOverdue">
+            <Timer /> {{ expiring ? '释放中…' : '释放过期预占' }}
+          </Button>
         </form>
       </template>
       <template #footer><TablePager v-bind="pager" @page="table.setPage" @size="table.setSize" /></template>

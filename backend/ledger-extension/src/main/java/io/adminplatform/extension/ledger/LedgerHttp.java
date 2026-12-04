@@ -24,8 +24,14 @@ final class LedgerHttp {
 
     private final LedgerFacade facade;
 
-    LedgerHttp(LedgerFacade facade) {
+    private final PostingRuleService rules;
+
+    private final LedgerPeriodService periods;
+
+    LedgerHttp(LedgerFacade facade, PostingRuleService rules, LedgerPeriodService periods) {
         this.facade = facade;
+        this.rules = rules;
+        this.periods = periods;
     }
 
     Map<String, Function<RoutingContext, Future<?>>> handlers() {
@@ -45,6 +51,25 @@ final class LedgerHttp {
                 Map.entry("reverseLedgerTransaction", this::reverse),
                 Map.entry("listLedgerHolds", this::listHolds),
                 Map.entry("voidLedgerHold", this::voidHold),
+                Map.entry("listLedgerPostingRules", ctx -> rules.list(text(ctx, "ledgerCode"),
+                        (Boolean) parameters(ctx).get("enabled"), text(ctx, "keyword"),
+                        ((Number) parameters(ctx).getOrDefault("page", 1)).longValue(),
+                        ((Number) parameters(ctx).getOrDefault("size", 20)).intValue())),
+                Map.entry("createLedgerPostingRule", ctx -> rules.create(body(ctx), actorId(ctx))),
+                Map.entry("getLedgerPostingRule", ctx -> rules.get(ruleId(ctx))),
+                Map.entry("updateLedgerPostingRule", ctx -> rules.update(ruleId(ctx), body(ctx), actorId(ctx))),
+                Map.entry("updateLedgerPostingRuleEnabled", ctx -> rules.setEnabled(ruleId(ctx), body(ctx).getBoolean("enabled"), actorId(ctx))),
+                Map.entry("previewLedgerPostingRule", ctx -> rules.preview(ctx.pathParam("ruleCode"), body(ctx))),
+                Map.entry("executeLedgerPostingRule", ctx -> rules.execute(ctx.pathParam("ruleCode"), body(ctx), actorId(ctx))),
+                Map.entry("listLedgerPeriods", ctx -> periods.list(text(ctx, "ledgerCode"),
+                        label(LedgerPeriodCalculator.Type.class, text(ctx, "periodType"), "periodType"),
+                        ((Number) parameters(ctx).getOrDefault("page", 1)).longValue(),
+                        ((Number) parameters(ctx).getOrDefault("size", 20)).intValue())),
+                Map.entry("closeLedgerPeriod", ctx -> periods.close(body(ctx), actorId(ctx))),
+                Map.entry("getLedgerTrialBalance", ctx -> periods.trial(selection(ctx))),
+                Map.entry("exportLedgerTrialBalanceCsv", ctx -> periods.export(selection(ctx),
+                        (Boolean) parameters(ctx).getOrDefault("bom", true), ctx.response())),
+                Map.entry("expireOverdueLedgerHolds", this::expireOverdue),
                 Map.entry("reconcileLedger", ctx -> facade.reconciliation().reconcile(body(ctx).getString("ledgerCode"))
                         .map(LedgerJson::reconciliation)));
         return operations.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
@@ -141,18 +166,33 @@ final class LedgerHttp {
         return Future.all(List.copyOf(accounts.values())).compose(ignored -> {
             List<EntryCommand> commands = legs.stream().map(leg -> new EntryCommand(leg.id(),
                     accounts.get(leg.id()).result().assetCode(), leg.direction(), leg.amount())).toList();
-            return facade.posting().postTransaction(new PostTxCommand(ledger, body.getString("idempotencyKey"),
+            return periods.post(ledger, () -> facade.posting().postTransaction(new PostTxCommand(ledger, body.getString("idempotencyKey"),
                     type, commands, body.getString("bizType"), body.getString("bizRefId"),
-                    body.getString("memo"), metadata, actorId(ctx)));
+                    body.getString("memo"), metadata, actorId(ctx))));
         }).map(LedgerJson::posting);
     }
 
     private Future<JsonObject> reverse(RoutingContext ctx) {
         var body = body(ctx);
-        return facade.posting().getTransaction(id(ctx)).compose(posting -> facade.posting().reverseTransaction(
-                new ReverseTxCommand(posting.transaction().ledgerCode(), body.getString("idempotencyKey"),
-                        posting.transaction().id(), body.getString("memo"), null, actorId(ctx))))
+        return facade.posting().getTransaction(id(ctx)).compose(posting -> {
+            var original = posting.transaction();
+            return periods.post(original.ledgerCode(), () -> facade.posting().reverseTransaction(
+                    new ReverseTxCommand(original.ledgerCode(), body.getString("idempotencyKey"),
+                            original.id(), body.getString("memo"), null, actorId(ctx))));
+        })
                 .map(LedgerJson::posting);
+    }
+
+    private static LedgerPeriodService.Selection selection(RoutingContext ctx) {
+        return new LedgerPeriodService.Selection(text(ctx, "ledgerCode"), (Long) parameters(ctx).get("periodId"),
+                text(ctx, "assetCode"), instant(ctx, "from"), instant(ctx, "to"));
+    }
+
+    private Future<JsonObject> expireOverdue(RoutingContext ctx) {
+        var body = body(ctx);
+        int limit = body == null ? 100 : ((Number) body.getValue("limit", 100)).intValue();
+        return facade.holds().expireOverdueHolds(limit).map(count -> new JsonObject()
+                .put("releasedCount", count).put("executedAt", LedgerJson.utc(Instant.now())));
     }
 
     private Future<JsonObject> listHolds(RoutingContext ctx) {
@@ -170,6 +210,8 @@ final class LedgerHttp {
     }
 
     private static Future<Object> failure(Throwable cause) {
+        if (cause instanceof PostingRuleEngine.Invalid invalid)
+            return Future.failedFuture(ApiException.unprocessable(invalid.field(), invalid.getMessage()));
         if (!(cause instanceof LedgerException error)) return Future.failedFuture(cause);
         int status = switch (error.code()) {
             case LEDGER_INVALID_ARGUMENT, LEDGER_UNBALANCED_TX, LEDGER_ARITHMETIC_OVERFLOW -> 422;
@@ -188,6 +230,14 @@ final class LedgerHttp {
             // The contract has already validated the decimal string syntax.
         }
         throw ApiException.unprocessable(field, "Amount must be a positive signed 64-bit integer");
+    }
+
+    private static long ruleId(RoutingContext ctx) {
+        try {
+            return Long.parseLong(ctx.pathParam("id"));
+        } catch (NumberFormatException outsideStorageRange) {
+            throw ApiException.missing();
+        }
     }
 
     private static long id(RoutingContext ctx) {

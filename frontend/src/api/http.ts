@@ -78,7 +78,7 @@ function normalizeError(error: unknown) {
     : '无法连接服务器，请检查网络后重试'
   return new ApiError(
     status === 503 && (body?.errorCode === 'BASELINE_NOT_READY' || /schema_migrations|schema baseline/i.test(message))
-      ? '后端数据库基线尚未就绪，请应用 V001 和 V002 迁移'
+      ? '后端数据库基线尚未就绪，请应用截至 V011 的迁移'
       : fallback[status ?? 0] && message ? `${defaultMessage}（${message}）` : message || defaultMessage,
     status, body?.errorCode, Array.isArray(body?.fieldErrors) ? body.fieldErrors : [], body?.requestId, { cause: error },
   )

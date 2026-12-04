@@ -2,6 +2,7 @@ package io.adminplatform.extension.demo;
 
 import io.adminplatform.api.AdminExtension;
 import io.adminplatform.api.AuthCommands.Identity;
+import io.adminplatform.api.ModuleDescriptor;
 import io.adminplatform.runtime.Events;
 import io.vertx.core.Handler;
 import io.vertx.core.http.HttpMethod;
@@ -16,6 +17,12 @@ import java.util.concurrent.TimeUnit;
 public final class DemoNoteExtension implements AdminExtension {
     private static final Logger LOG = LoggerFactory.getLogger(DemoNoteExtension.class);
     private static final String READ = "sys:demo-note:read";
+
+    @Override
+    public ModuleDescriptor descriptor() {
+        return new ModuleDescriptor("demo-note", "Demo Notes", "1.6.0",
+                "Example administration extension", List.of("core"));
+    }
 
     @Override public String enableFlag() { return "APP_DEMO_EXTENSION_ENABLED"; }
 

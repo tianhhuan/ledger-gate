@@ -94,6 +94,14 @@ final class PlatformHttpTest {
         } finally {
             await(env.setup.query("INSERT INTO schema_migrations(version,description,checksum) VALUES ('V002','seed_core','" + previous + "')").execute());
         }
+        await(env.setup.query("UPDATE schema_migrations SET version='V099' WHERE version='V011'").execute());
+        try {
+            var response = call("GET", "/health/ready", null, null);
+            assertStatus(503, response);
+            assertTrue(json(response).getString("message").contains("V011"));
+        } finally {
+            await(env.setup.query("UPDATE schema_migrations SET version='V011' WHERE version='V099'").execute());
+        }
         await(env.setup.query("RENAME TABLE schema_migrations TO saved_migrations").execute());
         try {
             var response = call("GET", "/health/ready", null, null);
@@ -135,6 +143,8 @@ final class PlatformHttpTest {
         ok("updateAdminConfig", ROOT + "/configs/auth.captcha.enabled", object("configValue", "false"));
         assertFalse(json(ok("getCaptcha", ROOT + "/auth/captcha")).getBoolean("enabled"));
         assertEquals(35, json(ok("getCurrentUser", ROOT + "/auth/me")).getJsonArray("permissions").size());
+        var modules = json(ok("listSystemModules", ROOT + "/system/modules")).getJsonArray("items");
+        assertEquals("core", modules.getJsonObject(0).getString("key"));
         assertStatus(401, call("GET", ROOT + "/auth/me?token=" + access, null, null));
         assertStatus(401, call("GET", ROOT + "/auth/me", null, login.getString("refreshToken")));
         assertStatus(200, call("GET", ROOT + "/extensions/it/ping", null, access));

@@ -4,6 +4,7 @@ import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.DataScope;
 import io.adminplatform.api.IdentityDirectory;
+import io.adminplatform.api.ModuleRegistry;
 import io.adminplatform.api.PageQuery;
 import io.adminplatform.api.WriteCommand;
 import io.adminplatform.api.UserLifecycle;
@@ -26,9 +27,13 @@ public final class UserRepository implements IdentityDirectory {
             + "(SELECT 1 FROM sys_user_tombstone t WHERE t.user_id=sys_user.id AND t.last_version>=sys_user.auth_version)";
     private final Pool pool;
     private final EventBus eventBus;
+    private final ModuleRegistry modules;
 
-    public UserRepository(Pool pool) { this(pool, null); }
-    public UserRepository(Pool pool, EventBus eventBus) { this.pool = pool; this.eventBus = eventBus; }
+    public UserRepository(Pool pool, EventBus eventBus, ModuleRegistry modules) {
+        this.pool = pool;
+        this.eventBus = eventBus;
+        this.modules = modules;
+    }
 
     @Override public Future<Credentials> credentials(String username) {
         return Sql.one(pool, "SELECT * FROM sys_user WHERE username=? AND deleted_at IS NULL", username).map(row -> row == null
@@ -82,11 +87,13 @@ public final class UserRepository implements IdentityDirectory {
                 departments.addAll(customDepartments);
                 return null;
             });
-            String grants = admin ? "SELECT id,permission,enabled FROM sys_menu" : """
+            String grants = admin ? "SELECT m.id,m.permission,m.enabled FROM sys_menu m" : """
                     SELECT DISTINCT m.id,m.permission,m.enabled FROM sys_menu m
-                    JOIN sys_role_menu rm ON rm.menu_id=m.id JOIN sys_user_role ur ON ur.role_id=rm.role_id WHERE ur.user_id=?
+                    JOIN sys_role_menu rm ON rm.menu_id=m.id JOIN sys_user_role ur ON ur.role_id=rm.role_id
                     """;
-            return scopes.compose(ignored -> (admin ? Sql.query(conn, grants) : Sql.query(conn, grants, Sql.id(id))))
+            var filter = new Sql.Filter().in("m.module_key", modules.enabledKeys());
+            if (!admin) filter.eq("ur.user_id", Sql.id(id));
+            return scopes.compose(ignored -> Sql.query(conn, grants + filter.where(), filter.args()))
                     .map(menus -> {
                         var menuIds = new HashSet<String>();
                         var permissions = new HashSet<String>();

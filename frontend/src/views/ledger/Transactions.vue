@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { usePermission } from '@/composables/usePermission'
 import { useAdminData } from '@/composables/useAdminData'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import Input from '@/components/ui/input/Input.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import DataTable from '@/components/shared/DataTable.vue'
@@ -20,7 +21,8 @@ import PostingEditor from './PostingEditor.vue'
 import { amountColumn, badge, column, idempotencyKey, label, optional, permissions as p, postingTypes, useLedgerPage } from './shared'
 import type { Assets, Transaction } from './shared'
 
-const props = defineProps<{ assets: Assets; assetsPending?: boolean }>()
+const props = defineProps<{ assets: Assets; assetsPending?: boolean; posted?: Schema<'LedgerTransactionDetail'> }>()
+const emit = defineEmits<{ 'close-posted': [] }>()
 const { can } = usePermission()
 const types = [...postingTypes, 'HOLD_SETTLE', 'REVERSAL']
 const initial = () => ({ ledgerCode: '', txType: '', bizRefId: '', dates: {} as { from?: string; to?: string } })
@@ -129,6 +131,15 @@ const entryColumns = computed(() => [
         <template #footer><TablePager v-bind="pager" @page="page => { expanded = {}; table.setPage(page) }" @size="size => { expanded = {}; table.setSize(size) }" /></template>
       </DataTable>
     </template>
+    <Dialog :open="!!posted && can(p.transactions)" @update:open="open => { if (!open) emit('close-posted') }">
+      <DialogContent v-if="posted" class="max-w-3xl">
+        <DialogTitle>凭证 {{ posted.id }}</DialogTitle>
+        <DialogDescription class="text-sm text-muted-foreground">
+          {{ posted.ledgerCode }} · {{ label(posted.txType) }}
+        </DialogDescription>
+        <DataTable :data="posted.entries" :columns="entryColumns" :get-row-id="idOf" label="已过账分录" />
+      </DialogContent>
+    </Dialog>
     <PostingEditor v-if="posting" v-model="posting" :assets="assets" :ledger-code="filters.ledgerCode" @saved="table.refresh" />
     <LedgerDialog v-if="reversing" v-model="reversing" title="确认红冲凭证" submit-label="确认红冲" :disabled="!memo.trim()" :submit="reverse">
       <p class="text-sm text-muted-foreground">凭证 {{ target?.id }} · {{ target?.ledgerCode }}。系统将登记相反方向的分录。</p>

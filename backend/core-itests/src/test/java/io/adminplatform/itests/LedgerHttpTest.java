@@ -54,7 +54,7 @@ final class LedgerHttpTest {
     @BeforeAll void initialize() throws Exception {
         TestEnvironment.requireServices();
         env = new TestEnvironment(artifacts);
-        env.provision(true);
+        env.provision();
         await(env.setup.query("UPDATE sys_config SET config_value='false' WHERE config_key='auth.captcha.enabled'").execute());
         String password = UUID.randomUUID().toString();
         String hash = BCrypt.hashpw(password, BCrypt.gensalt(4));
@@ -183,7 +183,12 @@ final class LedgerHttpTest {
         var report = json("reconcileLedger", "/reconcile", object("ledgerCode", LEDGER));
         assertTrue(report.getBoolean("balanced"));
         assertEquals("18014398509481986246", report.getJsonArray("trialBalanceResults").getJsonObject(0).getString("totalDebit"));
-        assertEquals(operations.keySet(), covered);
+        var implemented = new HashSet<>(operations.keySet());
+        assertTrue(implemented.containsAll(LedgerPeriodAndHoldHttpTest.OPERATIONS));
+        assertTrue(implemented.containsAll(LedgerPostingRuleHttpTest.OPERATIONS));
+        implemented.removeAll(LedgerPeriodAndHoldHttpTest.OPERATIONS);
+        implemented.removeAll(LedgerPostingRuleHttpTest.OPERATIONS);
+        assertEquals(implemented, covered);
     }
 
     private JsonObject account(String code, String type) throws Exception {

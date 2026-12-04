@@ -118,6 +118,7 @@ const columns: ColumnDef<Menu>[] = [
     row.original.icon ? h(navIcon(row.original.icon), { class: 'size-4 text-muted-foreground' }) : null, row.original.title,
   ]) },
   { id: 'type', header: '类型', cell: ({ row }) => h(StatusBadge, { label: types[row.original.type], colorTag: row.original.type === 'PAGE' ? 'info' : row.original.type === 'BUTTON' ? 'warning' : undefined }) },
+  { id: 'moduleKey', header: '模组', cell: ({ row }) => h(StatusBadge, { label: row.original.moduleKey ?? '—' }) },
   { id: 'target', header: '路径 / 权限码', cell: ({ row }) => h('code', { class: 'text-xs' }, row.original.path ?? row.original.permission ?? '—') },
   { accessorKey: 'sort', header: '排序' },
   { id: 'state', header: '状态', cell: ({ row }) => enabledBadge(row.original.enabled) },
@@ -152,6 +153,7 @@ const columns: ColumnDef<Menu>[] = [
     <Permission :require="editing ? 'sys:menu:update' : 'sys:menu:create'">
       <FormDrawer v-model:open="open" :title="editing ? '编辑菜单' : '新增菜单'" :on-submit="save">
         <LoadError :message="failure" />
+        <FieldLabel label="模组"><StatusBadge :label="editing ? editing.moduleKey ?? '—' : 'core'" /></FieldLabel>
         <FieldLabel label="标题" for-id="menu-title" :error="errors.title"><Input id="menu-title" v-model="menuTitle" /></FieldLabel>
         <FieldLabel label="类型" for-id="menu-type" :error="errors.type">
           <select id="menu-type" v-model="type" :class="fieldClass" @change="changeType"><option v-for="(label, key) in types" :key="key" :value="key">{{ label }} · {{ key }}</option></select>

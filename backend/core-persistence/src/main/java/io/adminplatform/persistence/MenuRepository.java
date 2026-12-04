@@ -8,11 +8,12 @@ import io.vertx.core.Future;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Pool;
+import java.util.Set;
 import java.util.function.Function;
 
 public final class MenuRepository {
     private static final String MUTABLE = "parentId,type,title,routeName,path,componentKey,icon,permission,visible,keepAlive,sort,enabled";
-    private static final String FIELDS = "id,parent_id,type,title,route_name,path,component_key,icon,permission,visible,keep_alive,sort,enabled,created_at,updated_at,created_by,updated_by";
+    private static final String FIELDS = "id,parent_id,type,title,route_name,path,component_key,module_key,icon,permission,visible,keep_alive,sort,enabled,created_at,updated_at,created_by,updated_by";
     private final Pool pool;
 
     public MenuRepository(Pool pool) { this.pool = pool; }
@@ -33,8 +34,9 @@ public final class MenuRepository {
                 .map(rows -> Trees.build(Sql.map(rows, row -> Sql.json(row, FIELDS)), Function.identity()));
     }
 
-    public Future<JsonObject> navigation(Actor actor) {
-        var filter = new Sql.Filter().add("enabled AND visible AND type <> 'BUTTON'");
+    public Future<JsonObject> navigation(Actor actor, Set<String> enabledModules) {
+        var filter = new Sql.Filter().add("enabled = 1 AND visible = 1 AND type <> 'BUTTON'")
+                .in("module_key", enabledModules);
         if (!actor.superAdmin()) filter.ids("id", actor.menuIds());
         return Sql.query(pool, "SELECT * FROM sys_menu" + filter.where() + " ORDER BY sort,id", filter.args())
                 .map(rows -> new JsonObject()

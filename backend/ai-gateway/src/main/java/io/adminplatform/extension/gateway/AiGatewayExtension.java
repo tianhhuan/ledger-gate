@@ -2,6 +2,7 @@ package io.adminplatform.extension.gateway;
 
 import io.adminplatform.api.AdminExtension;
 import io.adminplatform.api.ExtensionContext;
+import io.adminplatform.api.ModuleDescriptor;
 import io.adminplatform.api.SseTicketService;
 import io.adminplatform.api.TokenAuthenticator;
 import io.adminplatform.api.UserLifecycle;
@@ -20,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -47,6 +49,12 @@ public final class AiGatewayExtension implements AdminExtension {
     private GwReconcileService reconcileService;
     private final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean(false);
     private Map<String, Function<RoutingContext, Future<?>>> handlers = Map.of();
+
+    @Override
+    public ModuleDescriptor descriptor() {
+        return new ModuleDescriptor("ai-gateway", "AI Gateway", "1.6.0",
+                "Multi-protocol AI metering gateway", List.of("ledger"));
+    }
 
     @Override
     public Map<String, Function<RoutingContext, Future<?>>> contractHandlers() {

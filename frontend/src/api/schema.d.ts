@@ -908,6 +908,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出系统模块 */
+        get: operations["listSystemModules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ledger/assets": {
         parameters: {
             query?: never;
@@ -1133,6 +1150,190 @@ export interface paths {
          * @description 按资产汇总借贷金额，并核对账户余额与有效冻结额。检查发现差异时仍返回 200，balanced 为 false。
          */
         post: operations["reconcileLedger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/posting-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询记账模板
+         * @description keyword 匹配模板编码或名称，legs 按 legOrder 升序返回。
+         */
+        get: operations["listLedgerPostingRules"];
+        put?: never;
+        /** 创建记账模板 */
+        post: operations["createLedgerPostingRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/posting-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取记账模板及其有序分录规则 */
+        get: operations["getLedgerPostingRule"];
+        /** 全量更新记账模板 */
+        put: operations["updateLedgerPostingRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/posting-rules/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 更新记账模板启用状态 */
+        patch: operations["updateLedgerPostingRuleEnabled"];
+        trace?: never;
+    };
+    "/api/v1/ledger/posting-rules/{ruleCode}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预览记账模板分录 */
+        post: operations["previewLedgerPostingRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/posting-rules/{ruleCode}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 按模板登记复式凭证
+         * @description 幂等键在账本内标识写操作。同键同请求返回原操作结果，同键异请求或会计期间已封账返回 409。
+         */
+        post: operations["executeLedgerPostingRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询会计期间 */
+        get: operations["listLedgerPeriods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/periods/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 关闭会计期间并生成余额快照 */
+        post: operations["closeLedgerPeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/trial-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询试算平衡
+         * @description 指定 periodId 时读取该期间快照，否则按时间范围实时汇总。
+         */
+        get: operations["getLedgerTrialBalance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/trial-balance/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出试算平衡 CSV
+         * @description 指定 periodId 时读取该期间快照，否则按时间范围实时汇总。
+         */
+        get: operations["exportLedgerTrialBalanceCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/holds/expire-overdue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放已逾期的预占冻结 */
+        post: operations["expireOverdueLedgerHolds"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2232,6 +2433,19 @@ export interface components {
         RoleMenuAssignment: {
             menuIds: components["schemas"]["Id"][];
         };
+        SystemModuleListResponse: {
+            items: components["schemas"]["SystemModule"][];
+        };
+        SystemModule: {
+            key: string;
+            name: string;
+            version: string;
+            description: string;
+            enabled: boolean;
+            builtin: boolean;
+            enableFlag: string | null;
+            dependencies: string[];
+        };
         Menu: {
             id: components["schemas"]["Id"];
             parentId: components["schemas"]["Id"] | null;
@@ -2240,6 +2454,7 @@ export interface components {
             routeName: string | null;
             path: string | null;
             componentKey: string | null;
+            readonly moduleKey?: string;
             icon: string | null;
             permission: components["schemas"]["Permission"] | null;
             visible: boolean;
@@ -2380,6 +2595,7 @@ export interface components {
             routeName: string | null;
             path: string | null;
             componentKey: string | null;
+            readonly moduleKey?: string;
             icon: string | null;
             permission: components["schemas"]["Permission"] | null;
             visible: boolean;
@@ -2732,6 +2948,214 @@ export interface components {
         LedgerAmount: string;
         /** @description 精确的派生最小单位金额，可超过有符号 64 位范围。 */
         LedgerAggregateAmount: string;
+        LedgerAssetCode: string;
+        LedgerRuleCode: string;
+        LedgerPositiveAmount: string;
+        /** @enum {string} */
+        LedgerPostingRuleTxType: "GRANT" | "CONSUME" | "TRANSFER" | "COST_ACCRUAL" | "ADJUST";
+        /** @enum {string} */
+        LedgerPostingRuleCalcMode: "FULL" | "RATIO" | "REMAINDER";
+        LedgerPostingRuleLeg: {
+            legOrder: number;
+            direction: components["schemas"]["LedgerDirection"];
+            /** @enum {string} */
+            accountResolver: "FIXED" | "PARAM";
+            accountRef: string;
+            calcMode: components["schemas"]["LedgerPostingRuleCalcMode"];
+            ratioNumerator?: components["schemas"]["LedgerPositiveAmount"] | null;
+            ratioDenominator?: components["schemas"]["LedgerPositiveAmount"] | null;
+            memoTemplate?: string | null;
+        } & ({
+            /** @constant */
+            calcMode?: "RATIO";
+            ratioNumerator: components["schemas"]["LedgerPositiveAmount"];
+            ratioDenominator: components["schemas"]["LedgerPositiveAmount"];
+        } | {
+            /** @enum {unknown} */
+            calcMode?: "FULL" | "REMAINDER";
+            ratioNumerator?: null;
+            ratioDenominator?: null;
+        });
+        LedgerPostingRuleCreate: {
+            ledgerCode: components["schemas"]["LedgerCode"];
+            ruleCode: components["schemas"]["LedgerRuleCode"];
+            name: string;
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            txType: components["schemas"]["LedgerPostingRuleTxType"];
+            enabled: boolean;
+            legs: components["schemas"]["LedgerPostingRuleLeg"][];
+            description?: string | null;
+        };
+        LedgerPostingRuleUpdate: {
+            name: string;
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            txType: components["schemas"]["LedgerPostingRuleTxType"];
+            enabled: boolean;
+            legs: components["schemas"]["LedgerPostingRuleLeg"][];
+            description?: string | null;
+        };
+        LedgerPostingRuleEnabled: {
+            enabled: boolean;
+        };
+        LedgerPostingRule: {
+            id: components["schemas"]["Id"];
+            ledgerCode: components["schemas"]["LedgerCode"];
+            ruleCode: components["schemas"]["LedgerRuleCode"];
+            name: string;
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            txType: components["schemas"]["LedgerPostingRuleTxType"];
+            enabled: boolean;
+            version: number;
+            createdAt: components["schemas"]["UtcTimestamp"];
+            updatedAt: components["schemas"]["UtcTimestamp"];
+            legs: components["schemas"]["LedgerPostingRuleLeg"][];
+            description?: string | null;
+            createdBy?: components["schemas"]["LedgerLabel"] | null;
+            updatedBy?: components["schemas"]["LedgerLabel"] | null;
+        };
+        LedgerPostingRulePage: {
+            items: components["schemas"]["LedgerPostingRule"][];
+            total: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSize"];
+        };
+        LedgerPostingRulePreviewRequest: {
+            ledgerCode: components["schemas"]["LedgerCode"];
+            amount: components["schemas"]["LedgerPositiveAmount"];
+            accountParams?: {
+                [key: string]: string;
+            };
+            memo?: string;
+        };
+        LedgerPostingRuleExecuteRequest: {
+            ledgerCode: components["schemas"]["LedgerCode"];
+            amount: components["schemas"]["LedgerPositiveAmount"];
+            idempotencyKey: components["schemas"]["LedgerIdempotencyKey"];
+            accountParams?: {
+                [key: string]: string;
+            };
+            memo?: string;
+            bizType?: components["schemas"]["LedgerLabel"];
+            bizRefId?: string;
+            metadata?: Record<string, never>;
+        };
+        LedgerPostingRulePreviewEntry: {
+            legOrder: number;
+            direction: components["schemas"]["LedgerDirection"];
+            accountId: components["schemas"]["Id"];
+            accountCode: string;
+            accountName: string;
+            amount: components["schemas"]["LedgerPositiveAmount"];
+            calcMode: components["schemas"]["LedgerPostingRuleCalcMode"];
+            memo?: string | null;
+        };
+        LedgerPostingRulePreview: {
+            ruleCode: components["schemas"]["LedgerRuleCode"];
+            ruleVersion: number;
+            ledgerCode: components["schemas"]["LedgerCode"];
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            txType: components["schemas"]["LedgerPostingRuleTxType"];
+            amount: components["schemas"]["LedgerPositiveAmount"];
+            totalDebit: components["schemas"]["LedgerAggregateAmount"];
+            totalCredit: components["schemas"]["LedgerAggregateAmount"];
+            balanced: boolean;
+            skippedZeroLegs: number;
+            entries: components["schemas"]["LedgerPostingRulePreviewEntry"][];
+        };
+        /** @enum {string} */
+        LedgerPeriodType: "DAILY" | "MONTHLY";
+        LedgerPeriodKey: string;
+        LedgerPeriodCloseRequest: {
+            ledgerCode: components["schemas"]["LedgerCode"];
+            periodType: components["schemas"]["LedgerPeriodType"];
+            periodKey: components["schemas"]["LedgerPeriodKey"];
+            memo?: string;
+        } & ({
+            /** @constant */
+            periodType?: "DAILY";
+            periodKey?: unknown;
+        } | {
+            /** @constant */
+            periodType?: "MONTHLY";
+            periodKey?: unknown;
+        });
+        LedgerPeriod: {
+            id: components["schemas"]["Id"];
+            ledgerCode: components["schemas"]["LedgerCode"];
+            periodType: components["schemas"]["LedgerPeriodType"];
+            periodKey: components["schemas"]["LedgerPeriodKey"];
+            periodStart: components["schemas"]["UtcTimestamp"];
+            periodEnd: components["schemas"]["UtcTimestamp"];
+            /** @enum {string} */
+            status: "OPEN" | "CLOSED";
+            accountCount: number;
+            /** Format: int64 */
+            entryCount: number;
+            balanced: boolean;
+            closedAt: components["schemas"]["UtcTimestamp"];
+            memo?: string | null;
+            closedBy?: components["schemas"]["LedgerLabel"] | null;
+            assetSummaries: components["schemas"]["LedgerTrialBalanceAssetTotal"][];
+        } & ({
+            /** @constant */
+            periodType?: "DAILY";
+            periodKey?: unknown;
+        } | {
+            /** @constant */
+            periodType?: "MONTHLY";
+            periodKey?: unknown;
+        });
+        LedgerPeriodPage: {
+            items: components["schemas"]["LedgerPeriod"][];
+            total: number;
+            page: components["schemas"]["PageNumber"];
+            pageSize: components["schemas"]["PageSize"];
+        };
+        LedgerTrialBalanceAssetTotal: {
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            scale: number;
+            symbol: string;
+            openingDebitNormal: components["schemas"]["LedgerAggregateAmount"];
+            openingCreditNormal: components["schemas"]["LedgerAggregateAmount"];
+            periodDebit: components["schemas"]["LedgerAggregateAmount"];
+            periodCredit: components["schemas"]["LedgerAggregateAmount"];
+            closingDebitNormal: components["schemas"]["LedgerAggregateAmount"];
+            closingCreditNormal: components["schemas"]["LedgerAggregateAmount"];
+            balanced: boolean;
+        };
+        LedgerTrialBalanceItem: {
+            accountId: components["schemas"]["Id"];
+            accountCode: string;
+            accountName: string;
+            assetCode: components["schemas"]["LedgerAssetCode"];
+            accountType: components["schemas"]["LedgerAccountType"];
+            normalSide: components["schemas"]["LedgerDirection"];
+            openingBalance: components["schemas"]["LedgerAggregateAmount"];
+            periodDebit: components["schemas"]["LedgerAggregateAmount"];
+            periodCredit: components["schemas"]["LedgerAggregateAmount"];
+            closingBalance: components["schemas"]["LedgerAggregateAmount"];
+        };
+        LedgerTrialBalanceResponse: {
+            ledgerCode: components["schemas"]["LedgerCode"];
+            /** @enum {string} */
+            source: "SNAPSHOT" | "LIVE";
+            period: components["schemas"]["LedgerPeriod"] | null;
+            from: string | null;
+            /** Format: date-time */
+            to: string;
+            generatedAt: components["schemas"]["UtcTimestamp"];
+            balanced: boolean;
+            assetTotals: components["schemas"]["LedgerTrialBalanceAssetTotal"][];
+            items: components["schemas"]["LedgerTrialBalanceItem"][];
+        };
+        LedgerExpireOverdueHoldsRequest: {
+            /** @default 100 */
+            limit?: number;
+        };
+        LedgerExpireOverdueHoldsResponse: {
+            releasedCount: number;
+            executedAt: components["schemas"]["UtcTimestamp"];
+        };
         /** @enum {string} */
         LedgerOverdraftPolicy: "FORBID" | "SOFT_LIMIT" | "ALLOW";
         /** @enum {string} */
@@ -6092,6 +6516,28 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listSystemModules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemModuleListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Error"];
+        };
+    };
     listLedgerAssets: {
         parameters: {
             query?: never;
@@ -6568,6 +7014,378 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listLedgerPostingRules: {
+        parameters: {
+            query?: {
+                ledgerCode?: components["schemas"]["LedgerCode"];
+                enabled?: boolean;
+                /** @description 按接口指定字段匹配的关键词。 */
+                keyword?: components["parameters"]["Keyword"];
+                /** @description 页码，从 1 开始。 */
+                page?: components["parameters"]["Page"];
+                size?: components["schemas"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRulePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createLedgerPostingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPostingRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description 资源或操作结果已创建。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getLedgerPostingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateLedgerPostingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPostingRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateLedgerPostingRuleEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPostingRuleEnabled"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    previewLedgerPostingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleCode: components["schemas"]["LedgerRuleCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPostingRulePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPostingRulePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    executeLedgerPostingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleCode: components["schemas"]["LedgerRuleCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPostingRuleExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description 资源或操作结果已创建。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTransactionDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listLedgerPeriods: {
+        parameters: {
+            query?: {
+                ledgerCode?: components["schemas"]["LedgerCode"];
+                periodType?: components["schemas"]["LedgerPeriodType"];
+                /** @description 页码，从 1 开始。 */
+                page?: components["parameters"]["Page"];
+                size?: components["schemas"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPeriodPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    closeLedgerPeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerPeriodCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description 资源或操作结果已创建。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPeriod"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getLedgerTrialBalance: {
+        parameters: {
+            query: {
+                ledgerCode: components["schemas"]["LedgerCode"];
+                periodId?: number;
+                assetCode?: components["schemas"]["LedgerAssetCode"];
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerTrialBalanceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportLedgerTrialBalanceCsv: {
+        parameters: {
+            query: {
+                ledgerCode: components["schemas"]["LedgerCode"];
+                periodId?: number;
+                assetCode?: components["schemas"]["LedgerAssetCode"];
+                from?: string;
+                to?: string;
+                /** @description 是否在 CSV 头部附加 UTF-8 BOM。 */
+                bom?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    expireOverdueLedgerHolds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LedgerExpireOverdueHoldsRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerExpireOverdueHoldsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };

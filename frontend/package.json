@@ -7,6 +7,7 @@
     "type-check": "vue-tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview",
+    "test:unit": "vitest run tests/vitest",
     "test:ledger-amount": "node --test tests/ledgerAmount.test.ts",
     "test:gw-pricing": "node --test tests/gwPricing.test.ts",
     "test:gw-key-policy": "node --test tests/gwKeyPolicy.test.ts"
@@ -37,6 +38,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9",
     "vite": "^6.4.6",
+    "vitest": "^3.2.7",
     "vue-tsc": "^3.3.14"
   }
 }

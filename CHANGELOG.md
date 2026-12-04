@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0] - 2026-12-04
+
+- Added L1 module discovery through `AdminExtension.descriptor()` and `GET /api/v1/system/modules`. `ModuleRegistry` fails startup when an enabled module has an unavailable dependency. The `sys_menu.module_key` backfill covers directories, pages and permission buttons. Navigation and permissions are filtered by enabled modules, and the frontend registers routes on demand and shows module badges in menu management.
+- Added declarative Posting Rules backed by `ledger_posting_rule` and `ledger_posting_rule_leg`. The engine uses `BigInteger` throughout ratio splits, assigns residual amounts to remainder legs and skips zero-amount legs. The ledger workbench's Posting Rules tab supports previews and idempotent posting.
+- Added immutable daily and monthly close snapshots with exact `DECIMAL(65,0)` amounts, including totals beyond 64 bits. Current-period close blocks writes with `409 LEDGER_PERIOD_CLOSED`. Historical vouchers can be reversed in an open period. The Periods and Trial Balance tab supports `LIVE` and `SNAPSHOT` views and streaming CSV export with a UTF-8 BOM and formula-injection protection.
+- Added manual overdue hold release through `POST /api/v1/ledger/holds/expire-overdue` and the Holds tab. The background release job runs every 60 seconds by default and persists a system audit record when holds are released.
+- Updated OpenAPI to `1.6.0` with 160 total operations, 159 runtime operations and 92 extension operations. The release adds `V011__ledger_v1_6.sql` and brings the ledger extension to 15 `ledger:*` permissions. `ledger-core` is unchanged.
+- With `ledger-core` frozen, current-period close and posting are serialized within one application instance. For multi-instance deployments, close ended periods or schedule current-period close during a low-traffic maintenance window.
+
 ## [1.5.1] - 2026-12-03
 
 - Redesigned the ledger workbench and navigation, including precise amount rendering, account summaries, statements, voucher workflows, holds and reconciliation views.

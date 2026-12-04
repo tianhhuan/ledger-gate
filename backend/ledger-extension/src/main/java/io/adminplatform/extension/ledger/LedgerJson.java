@@ -54,7 +54,7 @@ final class LedgerJson {
                 .put("createdAt", utc(entry.createdAt()));
         optional(json, "bizType", row.bizType());
         optional(json, "bizRefId", row.bizRefId());
-        optional(json, "memo", row.memo());
+        optional(json, "memo", responseMemo(row.memo()));
         return json;
     }
 
@@ -63,10 +63,16 @@ final class LedgerJson {
                 .put("txType", tx.txType().name()).put("idempotencyKey", tx.idempotencyKey()).put("createdAt", utc(tx.postedAt()));
         optional(json, "bizType", tx.bizType());
         optional(json, "bizRefId", tx.bizRefId());
-        optional(json, "memo", tx.memo());
+        optional(json, "memo", responseMemo(tx.memo()));
         optional(json, "reversalOfTxId", tx.reversalOfTxId());
         optional(json, "reversedByTxId", tx.reversedByTxId());
         return json;
+    }
+
+    // Posting rules accept 512 characters while the transaction and statement schemas expose 500.
+    private static String responseMemo(String memo) {
+        if (memo == null || memo.codePointCount(0, memo.length()) <= 500) return memo;
+        return memo.substring(0, memo.offsetByCodePoints(0, 500));
     }
 
     static JsonObject posting(Posting posting) {
@@ -79,7 +85,7 @@ final class LedgerJson {
                     .put("amount", Long.toString(entry.amount())).put("balanceAfter", Long.toString(entry.balanceAfter()))
                     .put("createdAt", utc(entry.createdAt()));
             if (memos instanceof JsonArray notes && entries.size() < notes.size()
-                    && notes.getValue(entries.size()) instanceof String memo) json.put("memo", memo);
+                    && notes.getValue(entries.size()) instanceof String memo) json.put("memo", responseMemo(memo));
             entries.add(json);
         }
         return transaction(tx).put("entries", entries);

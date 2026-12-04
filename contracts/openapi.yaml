@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: LedgerGate API
-  version: 1.5.1
+  version: 1.6.0
   description: 管理 API 位于 /api/v1，服务探针位于根路径。JSON 字段采用 camelCase，数据库列采用对应的 snake_case。外部响应直接返回实体或集合。除公开接口和 SSE 外，使用
     Bearer 访问令牌。
 servers:
@@ -2035,6 +2035,25 @@ paths:
           $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/system/modules:
+    get:
+      tags:
+        - Configs
+      operationId: listSystemModules
+      summary: 列出系统模块
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemModuleListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/ledger/assets:
     get:
       tags:
@@ -2627,6 +2646,479 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/posting-rules:
+    get:
+      tags:
+        - Ledger
+      operationId: listLedgerPostingRules
+      summary: 分页查询记账模板
+      description: keyword 匹配模板编码或名称，legs 按 legOrder 升序返回。
+      x-extension: true
+      x-permission: ledger:rule:read
+      parameters:
+        - name: ledgerCode
+          in: query
+          schema:
+            $ref: '#/components/schemas/LedgerCode'
+        - name: enabled
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/Keyword'
+        - $ref: '#/components/parameters/Page'
+        - name: size
+          in: query
+          schema:
+            $ref: '#/components/schemas/PageSize'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRulePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+        - Ledger
+      operationId: createLedgerPostingRule
+      summary: 创建记账模板
+      x-extension: true
+      x-permission: ledger:rule:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPostingRuleCreate'
+      responses:
+        '201':
+          description: 资源或操作结果已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/posting-rules/{id}:
+    get:
+      tags:
+        - Ledger
+      operationId: getLedgerPostingRule
+      summary: 读取记账模板及其有序分录规则
+      x-extension: true
+      x-permission: ledger:rule:read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+        - Ledger
+      operationId: updateLedgerPostingRule
+      summary: 全量更新记账模板
+      x-extension: true
+      x-permission: ledger:rule:write
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPostingRuleUpdate'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/posting-rules/{id}/enabled:
+    patch:
+      tags:
+        - Ledger
+      operationId: updateLedgerPostingRuleEnabled
+      summary: 更新记账模板启用状态
+      x-extension: true
+      x-permission: ledger:rule:write
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPostingRuleEnabled'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/posting-rules/{ruleCode}/preview:
+    post:
+      tags:
+        - Ledger
+      operationId: previewLedgerPostingRule
+      summary: 预览记账模板分录
+      x-extension: true
+      x-permission: ledger:rule:read
+      parameters:
+        - name: ruleCode
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/LedgerRuleCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPostingRulePreviewRequest'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPostingRulePreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/posting-rules/{ruleCode}/execute:
+    post:
+      tags:
+        - Ledger
+      operationId: executeLedgerPostingRule
+      summary: 按模板登记复式凭证
+      description: 幂等键在账本内标识写操作。同键同请求返回原操作结果，同键异请求或会计期间已封账返回 409。
+      x-extension: true
+      x-permission: ledger:rule:execute
+      parameters:
+        - name: ruleCode
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/LedgerRuleCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPostingRuleExecuteRequest'
+      responses:
+        '201':
+          description: 资源或操作结果已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerTransactionDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/periods:
+    get:
+      tags:
+        - Ledger
+      operationId: listLedgerPeriods
+      summary: 分页查询会计期间
+      x-extension: true
+      x-permission: ledger:period:read
+      parameters:
+        - name: ledgerCode
+          in: query
+          schema:
+            $ref: '#/components/schemas/LedgerCode'
+        - name: periodType
+          in: query
+          schema:
+            $ref: '#/components/schemas/LedgerPeriodType'
+        - $ref: '#/components/parameters/Page'
+        - name: size
+          in: query
+          schema:
+            $ref: '#/components/schemas/PageSize'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPeriodPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/periods/close:
+    post:
+      tags:
+        - Ledger
+      operationId: closeLedgerPeriod
+      summary: 关闭会计期间并生成余额快照
+      x-extension: true
+      x-permission: ledger:period:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerPeriodCloseRequest'
+      responses:
+        '201':
+          description: 资源或操作结果已创建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPeriod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/trial-balance:
+    get:
+      tags:
+        - Ledger
+      operationId: getLedgerTrialBalance
+      summary: 查询试算平衡
+      description: 指定 periodId 时读取该期间快照，否则按时间范围实时汇总。
+      x-extension: true
+      x-permission: ledger:period:read
+      parameters:
+        - name: ledgerCode
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/LedgerCode'
+        - name: periodId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: assetCode
+          in: query
+          schema:
+            $ref: '#/components/schemas/LedgerAssetCode'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerTrialBalanceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/trial-balance/export.csv:
+    get:
+      tags:
+        - Ledger
+      operationId: exportLedgerTrialBalanceCsv
+      summary: 导出试算平衡 CSV
+      description: 指定 periodId 时读取该期间快照，否则按时间范围实时汇总。
+      x-extension: true
+      x-permission: ledger:period:read
+      parameters:
+        - name: ledgerCode
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/LedgerCode'
+        - name: periodId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: assetCode
+          in: query
+          schema:
+            $ref: '#/components/schemas/LedgerAssetCode'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: bom
+          in: query
+          description: 是否在 CSV 头部附加 UTF-8 BOM。
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/ledger/holds/expire-overdue:
+    post:
+      tags:
+        - Ledger
+      operationId: expireOverdueLedgerHolds
+      summary: 释放已逾期的预占冻结
+      x-extension: true
+      x-permission: ledger:hold:manage
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerExpireOverdueHoldsRequest'
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerExpireOverdueHoldsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
   /api/v1/gw/providers:
@@ -5760,6 +6252,51 @@ components:
           items:
             $ref: '#/components/schemas/Id'
           uniqueItems: true
+    SystemModuleListResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SystemModule'
+    SystemModule:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+        - name
+        - version
+        - description
+        - enabled
+        - builtin
+        - enableFlag
+        - dependencies
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        builtin:
+          type: boolean
+        enableFlag:
+          anyOf:
+            - type: string
+            - type: 'null'
+        dependencies:
+          type: array
+          items:
+            type: string
     Menu:
       type: object
       additionalProperties: false
@@ -5812,6 +6349,10 @@ components:
               maxLength: 160
               pattern: ^[A-Za-z][A-Za-z0-9_/-]*$
             - type: 'null'
+        moduleKey:
+          type: string
+          maxLength: 64
+          readOnly: true
         icon:
           anyOf:
             - type: string
@@ -6274,6 +6815,10 @@ components:
               maxLength: 160
               pattern: ^[A-Za-z][A-Za-z0-9_/-]*$
             - type: 'null'
+        moduleKey:
+          type: string
+          maxLength: 64
+          readOnly: true
         icon:
           anyOf:
             - type: string
@@ -7425,6 +7970,613 @@ components:
       type: string
       pattern: ^-?[0-9]+$
       description: 精确的派生最小单位金额，可超过有符号 64 位范围。
+    LedgerAssetCode:
+      type: string
+      minLength: 1
+      maxLength: 32
+    LedgerRuleCode:
+      type: string
+      minLength: 1
+      maxLength: 64
+    LedgerPositiveAmount:
+      type: string
+      pattern: ^[1-9][0-9]*$
+    LedgerPostingRuleTxType:
+      type: string
+      enum: [GRANT, CONSUME, TRANSFER, COST_ACCRUAL, ADJUST]
+    LedgerPostingRuleCalcMode:
+      type: string
+      enum: [FULL, RATIO, REMAINDER]
+    LedgerPostingRuleLeg:
+      type: object
+      additionalProperties: false
+      required:
+        - legOrder
+        - direction
+        - accountResolver
+        - accountRef
+        - calcMode
+      properties:
+        legOrder:
+          type: integer
+          minimum: 1
+        direction:
+          $ref: '#/components/schemas/LedgerDirection'
+        accountResolver:
+          type: string
+          enum: [FIXED, PARAM]
+        accountRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+        calcMode:
+          $ref: '#/components/schemas/LedgerPostingRuleCalcMode'
+        ratioNumerator:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerPositiveAmount'
+            - type: 'null'
+        ratioDenominator:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerPositiveAmount'
+            - type: 'null'
+        memoTemplate:
+          anyOf:
+            - type: string
+              maxLength: 255
+            - type: 'null'
+      oneOf:
+        - required: [ratioNumerator, ratioDenominator]
+          properties:
+            calcMode:
+              const: RATIO
+            ratioNumerator:
+              $ref: '#/components/schemas/LedgerPositiveAmount'
+            ratioDenominator:
+              $ref: '#/components/schemas/LedgerPositiveAmount'
+        - properties:
+            calcMode:
+              enum: [FULL, REMAINDER]
+            ratioNumerator:
+              type: 'null'
+            ratioDenominator:
+              type: 'null'
+    LedgerPostingRuleCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - ledgerCode
+        - ruleCode
+        - name
+        - assetCode
+        - txType
+        - enabled
+        - legs
+      properties:
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        ruleCode:
+          $ref: '#/components/schemas/LedgerRuleCode'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        txType:
+          $ref: '#/components/schemas/LedgerPostingRuleTxType'
+        enabled:
+          type: boolean
+        legs:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/LedgerPostingRuleLeg'
+        description:
+          anyOf:
+            - type: string
+              maxLength: 512
+            - type: 'null'
+    LedgerPostingRuleUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - assetCode
+        - txType
+        - enabled
+        - legs
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        txType:
+          $ref: '#/components/schemas/LedgerPostingRuleTxType'
+        enabled:
+          type: boolean
+        legs:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/LedgerPostingRuleLeg'
+        description:
+          anyOf:
+            - type: string
+              maxLength: 512
+            - type: 'null'
+    LedgerPostingRuleEnabled:
+      type: object
+      additionalProperties: false
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+    LedgerPostingRule:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ledgerCode
+        - ruleCode
+        - name
+        - assetCode
+        - txType
+        - enabled
+        - version
+        - createdAt
+        - updatedAt
+        - legs
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        ruleCode:
+          $ref: '#/components/schemas/LedgerRuleCode'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        txType:
+          $ref: '#/components/schemas/LedgerPostingRuleTxType'
+        enabled:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+        updatedAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+        legs:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/LedgerPostingRuleLeg'
+        description:
+          anyOf:
+            - type: string
+              maxLength: 512
+            - type: 'null'
+        createdBy:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerLabel'
+            - type: 'null'
+        updatedBy:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerLabel'
+            - type: 'null'
+    LedgerPostingRulePage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - total
+        - page
+        - pageSize
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerPostingRule'
+        total:
+          type: integer
+          minimum: 0
+        page:
+          $ref: '#/components/schemas/PageNumber'
+        pageSize:
+          $ref: '#/components/schemas/PageSize'
+    LedgerPostingRulePreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - ledgerCode
+        - amount
+      properties:
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        amount:
+          $ref: '#/components/schemas/LedgerPositiveAmount'
+        accountParams:
+          type: object
+          additionalProperties:
+            type: string
+        memo:
+          type: string
+          maxLength: 512
+    LedgerPostingRuleExecuteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - ledgerCode
+        - amount
+        - idempotencyKey
+      properties:
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        amount:
+          $ref: '#/components/schemas/LedgerPositiveAmount'
+        idempotencyKey:
+          $ref: '#/components/schemas/LedgerIdempotencyKey'
+        accountParams:
+          type: object
+          additionalProperties:
+            type: string
+        memo:
+          type: string
+          maxLength: 512
+        bizType:
+          $ref: '#/components/schemas/LedgerLabel'
+        bizRefId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        metadata:
+          type: object
+    LedgerPostingRulePreviewEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - legOrder
+        - direction
+        - accountId
+        - accountCode
+        - accountName
+        - amount
+        - calcMode
+      properties:
+        legOrder:
+          type: integer
+          minimum: 1
+        direction:
+          $ref: '#/components/schemas/LedgerDirection'
+        accountId:
+          $ref: '#/components/schemas/Id'
+        accountCode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        accountName:
+          type: string
+          minLength: 1
+          maxLength: 128
+        amount:
+          $ref: '#/components/schemas/LedgerPositiveAmount'
+        calcMode:
+          $ref: '#/components/schemas/LedgerPostingRuleCalcMode'
+        memo:
+          anyOf:
+            - type: string
+              maxLength: 512
+            - type: 'null'
+    LedgerPostingRulePreview:
+      type: object
+      additionalProperties: false
+      required:
+        - ruleCode
+        - ruleVersion
+        - ledgerCode
+        - assetCode
+        - txType
+        - amount
+        - totalDebit
+        - totalCredit
+        - balanced
+        - skippedZeroLegs
+        - entries
+      properties:
+        ruleCode:
+          $ref: '#/components/schemas/LedgerRuleCode'
+        ruleVersion:
+          type: integer
+          minimum: 1
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        txType:
+          $ref: '#/components/schemas/LedgerPostingRuleTxType'
+        amount:
+          $ref: '#/components/schemas/LedgerPositiveAmount'
+        totalDebit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        totalCredit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        balanced:
+          type: boolean
+        skippedZeroLegs:
+          type: integer
+          minimum: 0
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerPostingRulePreviewEntry'
+    LedgerPeriodType:
+      type: string
+      enum: [DAILY, MONTHLY]
+    LedgerPeriodKey:
+      type: string
+      pattern: ^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$
+    LedgerPeriodCloseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - ledgerCode
+        - periodType
+        - periodKey
+      properties:
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        periodType:
+          $ref: '#/components/schemas/LedgerPeriodType'
+        periodKey:
+          $ref: '#/components/schemas/LedgerPeriodKey'
+        memo:
+          type: string
+          maxLength: 512
+      oneOf:
+        - properties:
+            periodType:
+              const: DAILY
+            periodKey:
+              pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$
+        - properties:
+            periodType:
+              const: MONTHLY
+            periodKey:
+              pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+    LedgerPeriod:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ledgerCode
+        - periodType
+        - periodKey
+        - periodStart
+        - periodEnd
+        - status
+        - accountCount
+        - entryCount
+        - balanced
+        - closedAt
+        - assetSummaries
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        periodType:
+          $ref: '#/components/schemas/LedgerPeriodType'
+        periodKey:
+          $ref: '#/components/schemas/LedgerPeriodKey'
+        periodStart:
+          $ref: '#/components/schemas/UtcTimestamp'
+        periodEnd:
+          $ref: '#/components/schemas/UtcTimestamp'
+        status:
+          type: string
+          enum: [OPEN, CLOSED]
+        accountCount:
+          type: integer
+          minimum: 0
+        entryCount:
+          type: integer
+          format: int64
+          minimum: 0
+        balanced:
+          type: boolean
+        closedAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+        memo:
+          anyOf:
+            - type: string
+              maxLength: 512
+            - type: 'null'
+        closedBy:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerLabel'
+            - type: 'null'
+        assetSummaries:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerTrialBalanceAssetTotal'
+      oneOf:
+        - properties:
+            periodType:
+              const: DAILY
+            periodKey:
+              pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$
+        - properties:
+            periodType:
+              const: MONTHLY
+            periodKey:
+              pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+    LedgerPeriodPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - total
+        - page
+        - pageSize
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerPeriod'
+        total:
+          type: integer
+          minimum: 0
+        page:
+          $ref: '#/components/schemas/PageNumber'
+        pageSize:
+          $ref: '#/components/schemas/PageSize'
+    LedgerTrialBalanceAssetTotal:
+      type: object
+      additionalProperties: false
+      required:
+        - assetCode
+        - scale
+        - symbol
+        - openingDebitNormal
+        - openingCreditNormal
+        - periodDebit
+        - periodCredit
+        - closingDebitNormal
+        - closingCreditNormal
+        - balanced
+      properties:
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        scale:
+          type: integer
+          minimum: 0
+          maximum: 9
+        symbol:
+          type: string
+        openingDebitNormal:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        openingCreditNormal:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        periodDebit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        periodCredit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        closingDebitNormal:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        closingCreditNormal:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        balanced:
+          type: boolean
+    LedgerTrialBalanceItem:
+      type: object
+      additionalProperties: false
+      required:
+        - accountId
+        - accountCode
+        - accountName
+        - assetCode
+        - accountType
+        - normalSide
+        - openingBalance
+        - periodDebit
+        - periodCredit
+        - closingBalance
+      properties:
+        accountId:
+          $ref: '#/components/schemas/Id'
+        accountCode:
+          type: string
+          minLength: 1
+          maxLength: 128
+        accountName:
+          type: string
+          minLength: 1
+          maxLength: 128
+        assetCode:
+          $ref: '#/components/schemas/LedgerAssetCode'
+        accountType:
+          $ref: '#/components/schemas/LedgerAccountType'
+        normalSide:
+          $ref: '#/components/schemas/LedgerDirection'
+        openingBalance:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        periodDebit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        periodCredit:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+        closingBalance:
+          $ref: '#/components/schemas/LedgerAggregateAmount'
+    LedgerTrialBalanceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - ledgerCode
+        - source
+        - period
+        - from
+        - to
+        - generatedAt
+        - balanced
+        - assetTotals
+        - items
+      properties:
+        ledgerCode:
+          $ref: '#/components/schemas/LedgerCode'
+        source:
+          type: string
+          enum: [SNAPSHOT, LIVE]
+        period:
+          anyOf:
+            - $ref: '#/components/schemas/LedgerPeriod'
+            - type: 'null'
+        from:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        to:
+          type: string
+          format: date-time
+        generatedAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+        balanced:
+          type: boolean
+        assetTotals:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerTrialBalanceAssetTotal'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerTrialBalanceItem'
+    LedgerExpireOverdueHoldsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+    LedgerExpireOverdueHoldsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - releasedCount
+        - executedAt
+      properties:
+        releasedCount:
+          type: integer
+          minimum: 0
+        executedAt:
+          $ref: '#/components/schemas/UtcTimestamp'
     LedgerOverdraftPolicy:
       type: string
       enum: [FORBID, SOFT_LIMIT, ALLOW]

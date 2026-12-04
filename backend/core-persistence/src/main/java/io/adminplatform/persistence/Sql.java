@@ -117,9 +117,12 @@ final class Sql {
             return value == null ? this : add(column + "=?", value);
         }
 
+        Filter in(String column, Collection<?> values) {
+            return values.isEmpty() ? add("FALSE") : add(column + " IN (" + marks(values.size()) + ")", values.toArray());
+        }
+
         Filter ids(String column, Collection<String> ids) {
-            return ids.isEmpty() ? add("FALSE") : add(column + " IN (" + marks(ids.size()) + ")",
-                    ids.stream().map(Sql::id).toArray());
+            return in(column, ids.stream().map(Sql::id).toList());
         }
 
         Filter keyword(String value, String... columns) {

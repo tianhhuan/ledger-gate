@@ -24,6 +24,7 @@ jobs:
       - run: npm run type-check
       - run: npm run build
       - run: node --test tests/*.test.ts
+      - run: npm run test:unit
 
   backend:
     runs-on: ubuntu-latest
@@ -37,5 +38,5 @@ jobs:
       - run: mvn -B -f backend/pom.xml -DskipTests compile
       - run: >-
           mvn -B -f backend/pom.xml -Dsurefire.failIfNoSpecifiedTests=false
-          '-Dtest=*Test,!LedgerMySqlTest,!PlatformHttpTest,!LedgerHttpTest,!Gateway*HttpTest,!GatewayMigrationsTest,!GatewayPhaseG4ATest,!GatewayPhaseG4BTest'
+          '-Dtest=*Test,!LedgerMySqlTest,!PlatformHttpTest,!SystemModulesHttpTest,!LedgerHttpTest,!LedgerPostingRuleHttpTest,!LedgerPeriodAndHoldHttpTest,!Gateway*HttpTest,!GatewayMigrationsTest,!GatewayPhaseG4ATest,!GatewayPhaseG4BTest'
           test

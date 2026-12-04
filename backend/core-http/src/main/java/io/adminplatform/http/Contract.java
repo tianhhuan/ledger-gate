@@ -54,9 +54,11 @@ public final class Contract {
                     .map(JsonObject.class::cast).map(this::resolve).toList();
             String[] parts = path.getKey().split("/");
             String module = parts.length > 3 ? parts[3] : "health";
+            boolean stream = auth != null && auth.stream().map(JsonObject.class::cast)
+                    .anyMatch(scheme -> scheme.containsKey("sseTicket") || scheme.containsKey("gwMonitorTicket"));
             parsed.add(new Operation(HttpMethod.valueOf(method.getKey().toUpperCase(Locale.ROOT)), path.getKey(),
                     definition.getString("operationId"), module, definition.getString("x-permission"),
-                    auth != null && auth.isEmpty(), auth != null && !auth.isEmpty(), definition.getBoolean("x-extension", false),
+                    auth != null && auth.isEmpty(), stream, definition.getBoolean("x-extension", false),
                     Integer.parseInt(success), responses.getJsonObject(success).getJsonObject("headers", new JsonObject())
                             .containsKey("Cache-Control"), mediaType,
                     request != null && request.getBoolean("required", false),
@@ -114,10 +116,22 @@ public final class Contract {
     void validate(Operation operation, JsonObject body) {
         try { check(ref(operation.schema()), body, "body"); }
         catch (ApiException invalid) {
-            if (operation.extension() && invalid.field() != null && invalid.field().matches("entries/[0-9]+/amount"))
-                throw ApiException.unprocessable(invalid.field(), invalid.getMessage());
+            String field = invalid.field();
+            if (field != null && operation.extension() && (field.matches("entries/[0-9]+/amount")
+                    || extensionFieldViolation(operation.id(), field)))
+                throw ApiException.unprocessable(field, invalid.getMessage());
             throw invalid;
         }
+    }
+
+    private static boolean extensionFieldViolation(String operation, String field) {
+        return switch (operation) {
+            case "createLedgerPostingRule", "updateLedgerPostingRule" -> field.equals("legs") || field.startsWith("legs/");
+            case "previewLedgerPostingRule", "executeLedgerPostingRule" -> field.equals("amount");
+            case "expireOverdueLedgerHolds" -> field.equals("limit");
+            case "closeLedgerPeriod" -> field.equals("periodKey");
+            default -> false;
+        };
     }
 
     public void validateResponse(Operation operation, Object payload) {
@@ -218,10 +232,13 @@ public final class Contract {
             }
         });
         var properties = schema.getJsonObject("properties", new JsonObject());
+        Object additional = schema.getValue("additionalProperties");
         object.forEach(entry -> {
             var property = properties.getJsonObject(entry.getKey());
             if (property != null) check(property, entry.getValue(), propertyPath(field, entry.getKey()));
-            else if (!schema.getBoolean("additionalProperties", true))
+            else if (additional instanceof JsonObject valueSchema)
+                check(valueSchema, entry.getValue(), propertyPath(field, entry.getKey()));
+            else if (Boolean.FALSE.equals(additional))
                 throw ApiException.invalid(propertyPath(field, entry.getKey()), "Unknown field");
         });
     }

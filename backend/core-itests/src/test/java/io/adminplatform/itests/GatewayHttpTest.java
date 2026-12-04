@@ -46,7 +46,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -153,9 +152,8 @@ final class GatewayHttpTest {
             await(disabled.close());
         }
 
-        var missing = assertThrows(ExecutionException.class, () -> await(Main.start(env.config(port, false, GATEWAY_CONFIG))));
-        assertInstanceOf(IllegalStateException.class, missing.getCause());
-        assertTrue(missing.getCause().getMessage().contains("requires LedgerFacade. Enable APP_LEDGER_EXTENSION_ENABLED=true"));
+        var missing = assertThrows(IllegalStateException.class, () -> Main.start(env.config(port, false, GATEWAY_CONFIG)));
+        assertTrue(missing.getMessage().contains("Module 'ai-gateway' requires enabled module 'ledger'"));
 
         user("gw-no-permission", null);
         String token = login("gw-no-permission", password);

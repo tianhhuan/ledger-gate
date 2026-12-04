@@ -24,6 +24,7 @@ public final class Events {
             case "logout" -> "auth.logout";
             case "refreshTokens" -> "auth.refresh";
             case "revokeOnlineSession" -> "session.revoked";
+            case "ledger.hold.auto_expire" -> "ledger.hold.autoexpire";
             default -> entry.getString("module") + "." + action.toLowerCase(java.util.Locale.ROOT);
         };
         if ("FAILED".equals(entry.getString("status"))) type += ".failed";

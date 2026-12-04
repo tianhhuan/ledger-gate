@@ -7,6 +7,7 @@ LedgerGate is a lightweight, fully reactive, programmable double-entry ledger ke
 - **Embeddable ledger kernel.** The `ledger-core` domain has zero framework dependencies and can be embedded independently of the LedgerGate application. Its MySQL adapter uses Vert.x and Jackson. Postings, holds and settlements use exact integer amounts.
 - **Reactive stack with zero ORM.** The application uses Vert.x for HTTP and asynchronous MySQL and Redis access, with parameterized SQL and versioned migrations.
 - **Financial workbench out of the box.** The Apple-inspired minimalist Vue 3 console covers accounts, statements, vouchers, holds and reconciliation. RBAC and four `DataScope` levels (`ALL`, `DEPT`, `CUSTOM`, `SELF`) support scoped access.
+- **Posting rules and period close.** The ledger workbench previews and posts declarative rules, closes daily and monthly periods, and exports live or snapshot trial balances. The Holds tab can release overdue holds on demand.
 - **Official AI gateway reference extension.** The opt-in `ai-gateway` shows how to meter and bill model usage in production at nine decimal places. One `USD_NANO` is one billionth of a US dollar. The gateway supports cross-protocol routing for supported OpenAI, Anthropic and Gemini operations, plus budget controls, reconciliation, key policies and authenticated OpenMetrics.
 
 ## Quick start
@@ -35,7 +36,7 @@ Install Java 21, Maven 3.9+, Node.js 20.19+ or 22.12+ for the UI build, the MySQ
    unset BOOTSTRAP_ADMIN_PASSWORD_HASH
    ```
 
-   Quote shell-sensitive values in `.env`. The migration script applies `V001` through `V010` in order and records their SHA-256 checksums. The bootstrap hash is only needed for `V002`.
+   Quote shell-sensitive values in `.env`. The migration script applies `V001` through `V011` in order and records their SHA-256 checksums. The bootstrap hash is only needed for `V002`.
 
 3. In the same terminal, build and start the backend.
 

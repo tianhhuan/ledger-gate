@@ -31,14 +31,15 @@ final class TestEnvironment implements AutoCloseable {
     private static final List<String> MIGRATIONS = List.of(
             "V001__init_core.sql", "V002__seed_core.sql", "V003__ledger_core.sql", "V004__ledger_admin_seed.sql",
             "V005__ai_gateway.sql", "V006__ai_gateway_admin_seed.sql", "V007__ai_gateway_control_plane.sql",
-            "V008__ai_gateway_v1_3.sql", "V009__ai_gateway_v1_4_finops.sql", "V010__ai_gateway_v1_5.sql");
+            "V008__ai_gateway_v1_3.sql", "V009__ai_gateway_v1_4_finops.sql", "V010__ai_gateway_v1_5.sql",
+            "V011__ledger_v1_6.sql");
 
     final String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 14);
     final String db = "tmp_verify_" + suffix;
     final String user = "tmp_user_" + suffix;
     final String password = UUID.randomUUID().toString();
     final String seedPassword = UUID.randomUUID().toString();
-    final String prefix = "admin-platform-it:" + suffix + ":";
+    final String prefix = env("REDIS_KEY_PREFIX", "admin-platform-it:") + suffix + ":";
     final String host = env("IT_MYSQL_HOST", "127.0.0.1");
     final int mysqlPort = Integer.parseInt(env("IT_MYSQL_PORT", "3306"));
     final String redisUrl = System.getenv("IT_REDIS_URL");
@@ -80,9 +81,10 @@ final class TestEnvironment implements AutoCloseable {
         return pool(env("IT_MYSQL_ADMIN_USER", "root"), System.getenv("IT_MYSQL_ADMIN_PASSWORD"), "information_schema");
     }
 
-    void provision() throws Exception { provision(false); }
-
-    void provision(boolean ledger) throws Exception { provisionThrough(ledger ? 4 : 2); }
+    void provision() throws Exception {
+        provisionThrough(4);
+        migrate(11, true);
+    }
 
     void provisionGateway() throws Exception { provisionThrough(MIGRATIONS.size()); }
 

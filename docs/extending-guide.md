@@ -4,20 +4,20 @@ LedgerGate 通过 Java SPI 装配模块。单机和部署示例默认启用 `led
 
 ## 第 1 步 · 追加 SQL 迁移
 
-按当前已提交的迁移版本选择下一个编号，例如 `db/migrations/V011__demo_note_menu.sql`。示例读取固定内容，迁移只创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。
+在 `db/migrations/` 中使用下一个可用版本号追加迁移。示例读取固定内容，迁移创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。为目录、页面及按钮填写与扩展描述一致的 `module_key`，以便按启用模组过滤导航和权限。
 
 ```sql
-INSERT INTO sys_menu (type, title, route_name, path, icon)
-VALUES ('DIR', '业务示例', 'Demo', '/demo', 'book')
+INSERT INTO sys_menu (type, title, route_name, path, icon, module_key)
+VALUES ('DIR', '业务示例', 'Demo', '/demo', 'book', 'demo-note')
 ON DUPLICATE KEY UPDATE id = sys_menu.id;
 
-INSERT INTO sys_menu (parent_id, type, title, route_name, path, component_key)
-SELECT parent_menu.id, 'PAGE', '示例便签', 'DemoNote', '/demo/note', 'demo/note'
+INSERT INTO sys_menu (parent_id, type, title, route_name, path, component_key, module_key)
+SELECT parent_menu.id, 'PAGE', '示例便签', 'DemoNote', '/demo/note', 'demo/note', 'demo-note'
 FROM sys_menu AS parent_menu WHERE parent_menu.route_name = 'Demo'
 ON DUPLICATE KEY UPDATE id = sys_menu.id;
 
-INSERT INTO sys_menu (parent_id, type, title, permission, visible)
-SELECT parent_menu.id, 'BUTTON', '读取示例便签', 'sys:demo-note:read', FALSE
+INSERT INTO sys_menu (parent_id, type, title, permission, visible, module_key)
+SELECT parent_menu.id, 'BUTTON', '读取示例便签', 'sys:demo-note:read', FALSE, 'demo-note'
 FROM sys_menu AS parent_menu WHERE parent_menu.route_name = 'DemoNote'
 ON DUPLICATE KEY UPDATE id = sys_menu.id;
 ```
@@ -34,7 +34,7 @@ ON DUPLICATE KEY UPDATE id = sys_menu.id;
 
 以 `backend/core-app/src/main/java/io/adminplatform/extension/demo/DemoNoteExtension.java` 为起点。
 
-1. 实现 `permissions()` 并返回业务权限码，如 `sys:demo-note:read`。在 `routes()` 的每条路由上声明所需的权限。
+1. 用 `descriptor()` 声明模组键、名称、版本、描述及依赖。示例模组键为 `demo-note`，依赖 `core`。启用模组的依赖未启用时，`ModuleRegistry` 会拒绝启动。实现 `permissions()` 并返回业务权限码，如 `sys:demo-note:read`。在 `routes()` 的每条路由上声明所需的权限。
 2. 从处理器上下文读取已验证的 `identity` 与 `requestId`。涉及业务数据时，使用 Vert.x MySQL 客户端的参数化查询，并在查询中应用实际的部门或所有者范围。
 3. 需要审计时，通过 `new Events(ctx.vertx()).audit(entry)` 记录操作者、模块、动作、请求 ID、结果和耗时。事件类型的每一段只用小写字母和数字。通过 `listeners()` 监听所需事件，避免在事件循环执行阻塞操作。
 4. 把 provider 的全限定类名追加到 `META-INF/services/io.adminplatform.api.AdminExtension`。需要按环境启用时，重写 `enableFlag()`，返回 `APP_<模块>_EXTENSION_ENABLED` 格式的变量名。重新构建并启动应用，设置相应变量为 `true`。示例使用 `APP_DEMO_EXTENSION_ENABLED=true`。
