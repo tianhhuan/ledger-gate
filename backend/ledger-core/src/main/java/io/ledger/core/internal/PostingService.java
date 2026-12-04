@@ -8,7 +8,6 @@ import io.ledger.core.model.*;
 import io.ledger.core.service.LedgerPostingService;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
-import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.SqlClient;
 import io.vertx.sqlclient.Tuple;
 import java.math.BigInteger;
@@ -27,10 +26,10 @@ final class PostingService implements LedgerPostingService {
     private static final String TX_COLUMNS = """
             ledger_tx.*, (SELECT r.id FROM ledger_tx r WHERE r.reversal_of_tx_id = ledger_tx.id) AS reversed_by_tx_id
             """;
-    private final Pool pool;
+    private final TxRunner runner;
 
-    PostingService(Pool pool) {
-        this.pool = pool;
+    PostingService(TxRunner runner) {
+        this.runner = runner;
     }
 
     @Override
@@ -80,7 +79,7 @@ final class PostingService implements LedgerPostingService {
     public Future<Posting> getTransaction(long txId) {
         return checked(() -> {
             positiveId(txId);
-            return pool.withTransaction(conn -> find(conn, null, txId).compose(tx -> details(conn, tx)));
+            return runner.inTx(conn -> find(conn, null, txId).compose(tx -> details(conn, tx)));
         });
     }
 
@@ -89,7 +88,7 @@ final class PostingService implements LedgerPostingService {
         return checked(() -> {
             text(ledgerCode, 64, "ledgerCode");
             positiveId(txId);
-            return pool.withTransaction(conn -> find(conn, ledgerCode, txId).compose(tx -> details(conn, tx)));
+            return runner.inTx(conn -> find(conn, ledgerCode, txId).compose(tx -> details(conn, tx)));
         });
     }
 
@@ -101,19 +100,19 @@ final class PostingService implements LedgerPostingService {
                     .equal("biz_type", query.bizType()).equal("biz_ref_id", query.bizRefId());
             if (query.postedFrom() != null) filter.where("posted_at >= ?", LocalDateTime.ofInstant(query.postedFrom(), java.time.ZoneOffset.UTC));
             if (query.postedTo() != null) filter.where("posted_at < ?", LocalDateTime.ofInstant(query.postedTo(), java.time.ZoneOffset.UTC));
-            return pool.withTransaction(conn -> filter.page(conn, "ledger_tx", TX_COLUMNS, "posted_at DESC, id DESC",
+            return runner.inTx(conn -> filter.page(conn, "ledger_tx", TX_COLUMNS, "posted_at DESC, id DESC",
                     query.page(), query.pageSize(), LedgerRows::transaction));
         });
     }
 
     private Future<Posting> submit(String ledgerCode, String key, String hash, Long reversalOf,
                                    Function<SqlClient, Future<Posting>> operation) {
-        return pool.withTransaction(conn -> byKey(conn, ledgerCode, key).compose(existing ->
+        return runner.inTx(conn -> byKey(conn, ledgerCode, key).compose(existing ->
                 existing == null ? operation.apply(conn) : replay(conn, existing, hash)))
                 .recover(cause -> {
                     if (!(cause instanceof DuplicateTx)) return Future.failedFuture(cause);
                     // The first transaction's consistent-read snapshot may predate the winning insert.
-                    return pool.withTransaction(conn -> byKey(conn, ledgerCode, key).compose(existing -> {
+                    return runner.inTx(conn -> byKey(conn, ledgerCode, key).compose(existing -> {
                         if (existing != null) return replay(conn, existing, hash);
                         if (reversalOf == null) return Future.failedFuture(cause.getCause());
                         return first(conn, "SELECT id FROM ledger_tx WHERE reversal_of_tx_id = ?", reversalOf)

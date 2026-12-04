@@ -6,7 +6,6 @@ import io.ledger.core.model.*;
 import io.ledger.core.service.LedgerAccountService;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
-import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.SqlClient;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -17,10 +16,10 @@ import static io.ledger.core.error.LedgerErrorCode.*;
 import static io.ledger.core.internal.LedgerSql.*;
 
 final class Accounts implements LedgerAccountService {
-    private final Pool pool;
+    private final TxRunner runner;
 
-    Accounts(Pool pool) {
-        this.pool = pool;
+    Accounts(TxRunner runner) {
+        this.runner = runner;
     }
 
     @Override
@@ -39,7 +38,7 @@ final class Accounts implements LedgerAccountService {
             }
             var policy = Objects.requireNonNullElse(command.overdraftPolicy(), OverdraftPolicy.FORBID);
             JsonObject metadata = command.metadata() == null ? null : command.metadata().copy();
-            return pool.withTransaction(conn -> byCode(conn, command).compose(existing -> {
+            return runner.inTx(conn -> byCode(conn, command).compose(existing -> {
                 if (existing != null) return Future.succeededFuture(sameAccount(existing, command, policy));
                 return Assets.find(conn, command.assetCode(), " FOR SHARE").compose(asset -> {
                     if (!asset.enabled()) throw error(LEDGER_INVALID_ARGUMENT, "Asset is disabled: " + asset.assetCode());
@@ -56,7 +55,7 @@ final class Accounts implements LedgerAccountService {
                 });
             })).recover(cause -> {
                 if (!duplicate(cause)) return Future.failedFuture(cause);
-                return byCode(pool, command).map(existing -> {
+                return byCode(runner.client(), command).map(existing -> {
                     if (existing == null) throw error(LEDGER_ACCOUNT_CONFLICT, "Account key is already in use");
                     return sameAccount(existing, command, policy);
                 });
@@ -82,7 +81,7 @@ final class Accounts implements LedgerAccountService {
     public Future<Account> getAccount(long accountId) {
         return checked(() -> {
             positiveId(accountId);
-            return find(pool, null, accountId, "");
+            return find(runner.client(), null, accountId, "");
         });
     }
 
@@ -91,7 +90,7 @@ final class Accounts implements LedgerAccountService {
         return checked(() -> {
             text(ledgerCode, 64, "ledgerCode");
             positiveId(accountId);
-            return find(pool, ledgerCode, accountId, "");
+            return find(runner.client(), ledgerCode, accountId, "");
         });
     }
 
@@ -101,7 +100,7 @@ final class Accounts implements LedgerAccountService {
             text(ledgerCode, 64, "ledgerCode");
             positiveId(accountId);
             required(status, "status");
-            return pool.withTransaction(conn -> find(conn, ledgerCode, accountId, " FOR UPDATE").compose(account -> {
+            return runner.inTx(conn -> find(conn, ledgerCode, accountId, " FOR UPDATE").compose(account -> {
                 if (status == account.status()) return Future.succeededFuture(account);
                 Future<Void> safeToUpdate = Future.succeededFuture();
                 if (status == AccountStatus.CLOSED) {
@@ -133,7 +132,7 @@ final class Accounts implements LedgerAccountService {
                 filter.where("(LOCATE(?, account_code) > 0 OR LOCATE(?, name) > 0 OR LOCATE(?, CAST(id AS CHAR)) > 0 OR LOCATE(?, owner_id) > 0)",
                         keyword, keyword, keyword, keyword);
             }
-            return pool.withTransaction(conn -> filter.page(conn, "ledger_account", "*", "id DESC",
+            return runner.inTx(conn -> filter.page(conn, "ledger_account", "*", "id DESC",
                     query.page(), query.pageSize(), LedgerRows::account));
         });
     }
@@ -143,7 +142,7 @@ final class Accounts implements LedgerAccountService {
         return checked(() -> {
             text(ledgerCode, 64, "ledgerCode");
             positiveId(accountId);
-            return pool.withTransaction(conn -> find(conn, ledgerCode, accountId, "").compose(account ->
+            return runner.inTx(conn -> find(conn, ledgerCode, accountId, "").compose(account ->
                     new Filter().equal("e.account_id", accountId).equal("e.ledger_code", ledgerCode)
                             .page(conn, "ledger_entry e JOIN ledger_tx t ON t.id = e.tx_id",
                                     "e.*, t.tx_type, t.biz_type, t.biz_ref_id, t.memo",

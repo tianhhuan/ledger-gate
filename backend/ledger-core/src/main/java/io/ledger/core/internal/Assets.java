@@ -4,7 +4,6 @@ import io.ledger.core.command.RegisterAssetCommand;
 import io.ledger.core.model.Asset;
 import io.ledger.core.service.LedgerAssetService;
 import io.vertx.core.Future;
-import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.SqlClient;
 import java.util.List;
 
@@ -12,10 +11,10 @@ import static io.ledger.core.error.LedgerErrorCode.*;
 import static io.ledger.core.internal.LedgerSql.*;
 
 final class Assets implements LedgerAssetService {
-    private final Pool pool;
+    private final TxRunner runner;
 
-    Assets(Pool pool) {
-        this.pool = pool;
+    Assets(TxRunner runner) {
+        this.runner = runner;
     }
 
     @Override
@@ -31,7 +30,7 @@ final class Assets implements LedgerAssetService {
             text(command.name(), 64, "name");
             text(command.symbol(), 16, "symbol");
             require(command.scale() >= 0 && command.scale() <= 18, "scale must be in 0..18");
-            return pool.withTransaction(conn -> {
+            return runner.inTx(conn -> {
                 var time = now();
                 return query(conn, """
                         INSERT INTO ledger_asset (asset_code, name, scale, symbol, enabled, created_at, updated_at)
@@ -51,14 +50,15 @@ final class Assets implements LedgerAssetService {
     public Future<Asset> getAsset(String assetCode) {
         return checked(() -> {
             text(assetCode, 32, "assetCode");
-            return find(pool, assetCode, "");
+            return find(runner.client(), assetCode, "");
         });
     }
 
     @Override
     public Future<List<Asset>> listAssets(Boolean enabled) {
-        var result = enabled == null ? query(pool, "SELECT * FROM ledger_asset ORDER BY asset_code")
-                : query(pool, "SELECT * FROM ledger_asset WHERE enabled = ? ORDER BY asset_code", enabled);
+        SqlClient client = runner.client();
+        var result = enabled == null ? query(client, "SELECT * FROM ledger_asset ORDER BY asset_code")
+                : query(client, "SELECT * FROM ledger_asset WHERE enabled = ? ORDER BY asset_code", enabled);
         return result.map(found -> rows(found, LedgerRows::asset));
     }
 
@@ -73,7 +73,7 @@ final class Assets implements LedgerAssetService {
             text(assetCode, 32, "assetCode");
             if (name != null) text(name, 64, "name");
             if (symbol != null) text(symbol, 16, "symbol");
-            return pool.withTransaction(conn -> find(conn, assetCode, " FOR UPDATE").compose(asset -> {
+            return runner.inTx(conn -> find(conn, assetCode, " FOR UPDATE").compose(asset -> {
                 require(scale == null || scale == asset.scale(), "Registered asset scale cannot change");
                 return query(conn, """
                         UPDATE ledger_asset SET name = COALESCE(?, name), symbol = COALESCE(?, symbol),

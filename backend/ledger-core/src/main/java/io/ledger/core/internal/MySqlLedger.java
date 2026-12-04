@@ -2,7 +2,7 @@ package io.ledger.core.internal;
 
 import io.ledger.core.service.*;
 import io.vertx.sqlclient.Pool;
-import java.util.Objects;
+import io.vertx.sqlclient.SqlConnection;
 
 public final class MySqlLedger {
     private final Assets assets;
@@ -12,12 +12,19 @@ public final class MySqlLedger {
     private final Reconciliation reconciliation;
 
     public MySqlLedger(Pool pool) {
-        Objects.requireNonNull(pool);
-        assets = new Assets(pool);
-        accounts = new Accounts(pool);
-        posting = new PostingService(pool);
-        holds = new Holds(pool);
-        reconciliation = new Reconciliation(pool);
+        this(TxRunner.ofPool(pool));
+    }
+
+    public MySqlLedger(SqlConnection connection) {
+        this(TxRunner.ofConnection(connection));
+    }
+
+    private MySqlLedger(TxRunner runner) {
+        assets = new Assets(runner);
+        accounts = new Accounts(runner);
+        posting = new PostingService(runner);
+        holds = new Holds(runner);
+        reconciliation = new Reconciliation(runner);
     }
 
     public LedgerAssetService assets() { return assets; }

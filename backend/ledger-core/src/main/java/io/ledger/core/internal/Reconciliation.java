@@ -5,16 +5,15 @@ import io.ledger.core.model.ReconcileReport.AccountMismatch;
 import io.ledger.core.model.ReconcileReport.TrialBalance;
 import io.ledger.core.service.LedgerReconcileService;
 import io.vertx.core.Future;
-import io.vertx.sqlclient.Pool;
 import java.util.ArrayList;
 
 import static io.ledger.core.internal.LedgerSql.*;
 
 final class Reconciliation implements LedgerReconcileService {
-    private final Pool pool;
+    private final TxRunner runner;
 
-    Reconciliation(Pool pool) {
-        this.pool = pool;
+    Reconciliation(TxRunner runner) {
+        this.runner = runner;
     }
 
     @Override
@@ -22,7 +21,7 @@ final class Reconciliation implements LedgerReconcileService {
         return checked(() -> {
             text(ledgerCode, 64, "ledgerCode");
             // All three checks use the same statement snapshot, even under READ COMMITTED.
-            return query(pool, """
+            return query(runner.client(), """
                     WITH account_balances AS (
                         SELECT e.account_id, SUM(CASE WHEN e.direction = a.normal_side THEN e.amount ELSE -e.amount END) AS expected
                         FROM ledger_account a JOIN ledger_entry e ON e.account_id = a.id AND e.ledger_code = a.ledger_code

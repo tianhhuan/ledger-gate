@@ -9,7 +9,6 @@ import io.ledger.core.model.*;
 import io.ledger.core.service.LedgerHoldService;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
-import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.SqlClient;
 import java.math.BigInteger;
 import java.time.Instant;
@@ -24,10 +23,10 @@ import static io.ledger.core.internal.PostingService.validateHeader;
 final class Holds implements LedgerHoldService {
     private static final Instant MIN_DATETIME = Instant.parse("1000-01-01T00:00:00Z");
     private static final Instant MAX_DATETIME_EXCLUSIVE = Instant.parse("+10000-01-01T00:00:00Z");
-    private final Pool pool;
+    private final TxRunner runner;
 
-    Holds(Pool pool) {
-        this.pool = pool;
+    Holds(TxRunner runner) {
+        this.runner = runner;
     }
 
     @Override
@@ -47,7 +46,7 @@ final class Holds implements LedgerHoldService {
             String hash = PayloadHash.hash(command.ledgerCode(), command.idempotencyKey(), command.accountId(),
                     command.assetCode(), command.holdAmount(), expiry.toString(), command.bizType(), command.bizRefId(),
                     command.memo(), PayloadHash.metadata(metadata));
-            return pool.withTransaction(conn -> byKey(conn, command.ledgerCode(), command.idempotencyKey()).compose(existing -> {
+            return runner.inTx(conn -> byKey(conn, command.ledgerCode(), command.idempotencyKey()).compose(existing -> {
                 if (existing != null) return Future.succeededFuture(replay(existing, hash));
                 return Accounts.lock(conn, List.of(command.accountId())).compose(locked -> {
                     var time = now();
@@ -70,7 +69,7 @@ final class Holds implements LedgerHoldService {
                 });
             })).recover(cause -> {
                 if (!duplicate(cause)) return Future.failedFuture(cause);
-                return byKey(pool, command.ledgerCode(), command.idempotencyKey()).compose(existing ->
+                return byKey(runner.client(), command.ledgerCode(), command.idempotencyKey()).compose(existing ->
                         existing == null ? Future.failedFuture(cause) : Future.succeededFuture(replay(existing, hash)));
             });
         });
@@ -85,7 +84,7 @@ final class Holds implements LedgerHoldService {
             require(command.settledAmount() >= 0, "Settlement amount must be nonnegative");
             var legs = command.counterpartEntries() == null ? List.<EntryCommand>of() : new ArrayList<>(command.counterpartEntries());
             JsonObject metadata = PostingService.copyMetadata(command.metadata());
-            return pool.withTransaction(conn -> find(conn, command.ledgerCode(), command.holdId(), " FOR UPDATE").compose(hold -> {
+            return runner.inTx(conn -> find(conn, command.ledgerCode(), command.holdId(), " FOR UPDATE").compose(hold -> {
                 if (hold.status() == HoldStatus.SETTLED) {
                     return PostingService.find(conn, hold.ledgerCode(), hold.settleTxId()).map(tx -> {
                         if (!tx.idempotencyKey().equals(command.idempotencyKey())) throw invalidState(hold);
@@ -148,7 +147,7 @@ final class Holds implements LedgerHoldService {
             positiveId(command.holdId());
             if (command.idempotencyKey() != null) text(command.idempotencyKey(), 128, "idempotencyKey");
             optional(command.memo(), 512, "memo");
-            return pool.withTransaction(conn -> find(conn, command.ledgerCode(), command.holdId(), " FOR UPDATE").compose(hold -> {
+            return runner.inTx(conn -> find(conn, command.ledgerCode(), command.holdId(), " FOR UPDATE").compose(hold -> {
                 JsonObject action = command.idempotencyKey() == null ? null
                         : new JsonObject().put("key", command.idempotencyKey()).put("memo", command.memo());
                 if (hold.status() == HoldStatus.VOIDED) {
@@ -172,7 +171,7 @@ final class Holds implements LedgerHoldService {
     public Future<Hold> getHold(long holdId) {
         return checked(() -> {
             positiveId(holdId);
-            return find(pool, null, holdId, "");
+            return find(runner.client(), null, holdId, "");
         });
     }
 
@@ -181,7 +180,7 @@ final class Holds implements LedgerHoldService {
         return checked(() -> {
             text(ledgerCode, 64, "ledgerCode");
             positiveId(holdId);
-            return find(pool, ledgerCode, holdId, "");
+            return find(runner.client(), ledgerCode, holdId, "");
         });
     }
 
@@ -191,7 +190,7 @@ final class Holds implements LedgerHoldService {
             required(query, "query");
             var filter = new Filter().equal("ledger_code", query.ledgerCode()).equal("account_id", query.accountId())
                     .equal("status", query.status()).equal("biz_type", query.bizType()).equal("biz_ref_id", query.bizRefId());
-            return pool.withTransaction(conn -> filter.page(conn, "ledger_hold", "*", "created_at DESC, id DESC",
+            return runner.inTx(conn -> filter.page(conn, "ledger_hold", "*", "created_at DESC, id DESC",
                     query.page(), query.pageSize(), LedgerRows::hold));
         });
     }
@@ -200,14 +199,14 @@ final class Holds implements LedgerHoldService {
     public Future<Integer> expireOverdueHolds(int batchSize) {
         return checked(() -> {
             require(batchSize > 0, "batchSize must be positive");
-            return query(pool, """
+            return query(runner.client(), """
                     SELECT id FROM ledger_hold WHERE status = 'OPEN' AND expires_at <= UTC_TIMESTAMP(3)
                     ORDER BY expires_at ASC, id ASC LIMIT ?
                     """, batchSize).compose(candidates -> {
                 Future<Integer> count = Future.succeededFuture(0);
                 for (var candidate : candidates) {
                     long id = candidate.getLong("id");
-                    count = count.compose(current -> pool.withTransaction(conn -> first(conn, """
+                    count = count.compose(current -> runner.inTx(conn -> first(conn, """
                             SELECT *, expires_at <= UTC_TIMESTAMP(3) AS due
                             FROM ledger_hold WHERE id = ? FOR UPDATE
                             """, id).compose(row -> {
