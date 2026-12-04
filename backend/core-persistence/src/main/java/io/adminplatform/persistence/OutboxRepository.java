@@ -83,45 +83,48 @@ public final class OutboxRepository implements OutboxStore {
             return Future.succeededFuture(List.of());
         }
         long leaseMicros = Math.multiplyExact(Math.max(1L, lease.toMillis()), 1000L);
-        return pool.withTransaction(conn -> {
-            String selectSql = """
-                    SELECT id, topic, biz_key, payload, retry_count, max_retries, available_at, trace_id, created_at
-                    FROM sys_outbox_event FORCE INDEX (idx_outbox_poll)
-                    WHERE status = 'PENDING'
-                      AND topic IN (%s)
-                      AND available_at <= UTC_TIMESTAMP(3)
-                      AND (locked_until IS NULL OR locked_until <= UTC_TIMESTAMP(3))
-                    ORDER BY available_at ASC, id ASC
-                    LIMIT ?
-                    FOR UPDATE SKIP LOCKED
-                    """.formatted(Sql.marks(topicList.size()));
-            var selectArgs = new ArrayList<Object>(topicList.size() + 1);
-            selectArgs.addAll(topicList);
-            selectArgs.add(batchSize);
-            return conn.preparedQuery(selectSql).execute(Tuple.from(selectArgs)).compose(rows -> {
-                if (rows.size() == 0) {
-                    return Future.succeededFuture(List.<OutboxEvent>of());
-                }
-                var events = new ArrayList<OutboxEvent>(rows.size());
-                var updateArgs = new ArrayList<Object>(rows.size() + 2);
-                updateArgs.add(leaseMicros);
-                updateArgs.add(lockOwner);
-                for (Row row : rows) {
-                    OutboxEvent event = mapEvent(row);
-                    events.add(event);
-                    updateArgs.add(event.id());
-                }
-                String updateSql = """
-                        UPDATE sys_outbox_event
-                        SET locked_until = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MICROSECOND),
-                            lock_owner = ?,
-                            updated_at = UTC_TIMESTAMP(3)
-                        WHERE id IN (%s)
-                        """.formatted(Sql.marks(events.size()));
-                return conn.preparedQuery(updateSql).execute(Tuple.from(updateArgs))
-                        .map(ignored -> List.copyOf(events));
-            });
-        });
+        return pool.withConnection(conn -> conn.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").execute()
+                .compose(ignored -> conn.begin().compose(tx -> {
+                    String selectSql = """
+                            SELECT id, topic, biz_key, payload, retry_count, max_retries, available_at, trace_id, created_at
+                            FROM sys_outbox_event FORCE INDEX (idx_outbox_poll)
+                            WHERE status = 'PENDING'
+                              AND topic IN (%s)
+                              AND available_at <= UTC_TIMESTAMP(3)
+                              AND (locked_until IS NULL OR locked_until <= UTC_TIMESTAMP(3))
+                            ORDER BY available_at ASC, id ASC
+                            LIMIT ?
+                            FOR UPDATE SKIP LOCKED
+                            """.formatted(Sql.marks(topicList.size()));
+                    var selectArgs = new ArrayList<Object>(topicList.size() + 1);
+                    selectArgs.addAll(topicList);
+                    selectArgs.add(batchSize);
+                    return conn.preparedQuery(selectSql).execute(Tuple.from(selectArgs)).compose(rows -> {
+                        if (rows.size() == 0) {
+                            return tx.commit().map(v -> List.<OutboxEvent>of());
+                        }
+                        var events = new ArrayList<OutboxEvent>(rows.size());
+                        var updateArgs = new ArrayList<Object>(rows.size() + 2);
+                        updateArgs.add(leaseMicros);
+                        updateArgs.add(lockOwner);
+                        for (Row row : rows) {
+                            OutboxEvent event = mapEvent(row);
+                            events.add(event);
+                            updateArgs.add(event.id());
+                        }
+                        String updateSql = """
+                                UPDATE sys_outbox_event
+                                SET locked_until = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MICROSECOND),
+                                    lock_owner = ?,
+                                    updated_at = UTC_TIMESTAMP(3)
+                                WHERE id IN (%s)
+                                """.formatted(Sql.marks(events.size()));
+                        return conn.preparedQuery(updateSql).execute(Tuple.from(updateArgs))
+                                .compose(v -> tx.commit().map(v2 -> List.copyOf(events)));
+                    }).recover(err -> tx.rollback().compose(
+                            v -> Future.failedFuture(err),
+                            rollbackErr -> Future.failedFuture(err)));
+                })));
     }
 
     @Override

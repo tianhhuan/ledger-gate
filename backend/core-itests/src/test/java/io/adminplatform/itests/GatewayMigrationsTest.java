@@ -37,6 +37,7 @@ final class GatewayMigrationsTest {
             assertModuleBackfill(env);
             env.migrate(12, true);
             env.migrate(13, true);
+            env.migrate(14, true);
 
             var expected = new ArrayList<JsonObject>();
             Path root = ContractTest.root();
@@ -49,7 +50,7 @@ final class GatewayMigrationsTest {
                             .put("checksum", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))));
                 }
             }
-            assertEquals(13, expected.size());
+            assertEquals(14, expected.size());
             assertEquals(expected, history(env));
 
             // Take a snapshot after changing the seed data to ensure replay preserves operator edits.

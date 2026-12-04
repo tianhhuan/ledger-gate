@@ -32,7 +32,8 @@ final class TestEnvironment implements AutoCloseable {
             "V001__init_core.sql", "V002__seed_core.sql", "V003__ledger_core.sql", "V004__ledger_admin_seed.sql",
             "V005__ai_gateway.sql", "V006__ai_gateway_admin_seed.sql", "V007__ai_gateway_control_plane.sql",
             "V008__ai_gateway_v1_3.sql", "V009__ai_gateway_v1_4_finops.sql", "V010__ai_gateway_v1_5.sql",
-            "V011__ledger_v1_6.sql", "V012__platform_extensibility.sql", "V013__outbox_event.sql");
+            "V011__ledger_v1_6.sql", "V012__platform_extensibility.sql", "V013__outbox_event.sql",
+            "V014__outbox_poll_index_fix.sql");
 
     final String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 14);
     final String db = "tmp_verify_" + suffix;

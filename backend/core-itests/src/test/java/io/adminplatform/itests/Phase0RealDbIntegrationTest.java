@@ -66,10 +66,11 @@ final class Phase0RealDbIntegrationTest {
     void setUp() throws Exception {
         TestEnvironment.requireServices();
         env = new TestEnvironment(artifacts);
-        // Simulate an existing V001..V011 database upgrading through V012 and V013, then check SchemaBaseline.
+        // Simulate an existing V001..V011 database upgrading through V012..V014, then check SchemaBaseline.
         env.provisionThrough(11);
         env.migrate(12, true);
         env.migrate(13, true);
+        env.migrate(14, true);
         await(new SchemaBaseline(env.setup).verify());
 
         int poolSize = Integer.parseInt(TestEnvironment.env("MYSQL_POOL_SIZE", "2"));
@@ -356,6 +357,172 @@ final class Phase0RealDbIntegrationTest {
         assertNull(deadRow.getString("lock_owner"));
         assertNull(deadRow.getValue("locked_until"));
         assertTrue(deadRow.getString("last_error").contains("downstream error #2"));
+    }
+
+    @Test
+    void outboxHighConcurrencyClaimHasZeroDeadlocksAndNoDuplicates() throws Exception {
+        String topic = "p0.outbox.hc." + UUID.randomUUID().toString().substring(0, 8);
+        Instant dueAt = Instant.now().minusSeconds(2);
+        int totalEvents = 60;
+
+        List<Long> insertedIds = new ArrayList<>(totalEvents);
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (int i = 0; i < totalEvents; i++) {
+                int idx = i;
+                chain = chain.compose(ignored -> outbox.append(conn, new OutboxPublishRequest(
+                        topic, "hc-" + idx, new JsonObject().put("seq", idx), dueAt, 3, "trace-hc-" + idx))
+                        .map(id -> {
+                            insertedIds.add(id);
+                            return null;
+                        }));
+            }
+            return chain;
+        }), 30);
+        assertEquals(totalEvents, insertedIds.size());
+
+        Promise<Void> startGate = Promise.promise();
+        int workerCount = 8;
+        List<Future<List<Long>>> workerFutures = new ArrayList<>(workerCount);
+        for (int w = 0; w < workerCount; w++) {
+            String owner = "hc-worker-" + w;
+            workerFutures.add(startGate.future().compose(ignored -> drainTopic(topic, owner, 5)));
+        }
+        startGate.complete();
+        await(Future.all(workerFutures), 45);
+
+        List<Long> allClaimed = new ArrayList<>(totalEvents);
+        for (Future<List<Long>> workerFuture : workerFutures) {
+            allClaimed.addAll(workerFuture.result());
+        }
+        assertEquals(totalEvents, allClaimed.size());
+        Set<Long> uniqueClaimed = new HashSet<>(allClaimed);
+        assertEquals(totalEvents, uniqueClaimed.size());
+        assertEquals(Set.copyOf(insertedIds), uniqueClaimed);
+        assertTrue(await(outbox.claimBatch(List.of(topic), 10, "hc-check", Duration.ofSeconds(30))).isEmpty());
+    }
+
+    @Test
+    void outboxConcurrentReadWriteWithLeasedAndDelayedEventsDoesNotDeadlock() throws Exception {
+        String topic = "p0.outbox.rw." + UUID.randomUUID().toString().substring(0, 8);
+        Instant dueAt = Instant.now().minusSeconds(2);
+
+        // 1. Seed 15 events and lease them so locked_until > now rows coexist on the same topic.
+        List<Long> leasedSeedIds = new ArrayList<>(15);
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (int i = 0; i < 15; i++) {
+                int idx = i;
+                chain = chain.compose(ignored -> outbox.append(conn, new OutboxPublishRequest(
+                        topic, "leased-" + idx, new JsonObject().put("k", idx), dueAt, 3, "trace-l-" + idx))
+                        .map(id -> {
+                            leasedSeedIds.add(id);
+                            return null;
+                        }));
+            }
+            return chain;
+        }), 30);
+        List<OutboxEvent> preLeased = await(outbox.claimBatch(List.of(topic), 20, "pre-leased-owner", Duration.ofMinutes(5)));
+        assertEquals(15, preLeased.size());
+        Set<Long> preLeasedIds = Set.copyOf(leasedSeedIds);
+
+        // 2. Seed 15 future delayed events (available_at > now) and 20 initial due events.
+        List<Long> delayedIds = new ArrayList<>(15);
+        List<Long> initialDueIds = new ArrayList<>(20);
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (int i = 0; i < 15; i++) {
+                int idx = i;
+                chain = chain.compose(ignored -> outbox.append(conn, OutboxPublishRequest.delayed(
+                        topic, "delayed-" + idx, new JsonObject().put("d", idx), Duration.ofMinutes(5), "trace-d-" + idx))
+                        .map(id -> {
+                            delayedIds.add(id);
+                            return null;
+                        }));
+            }
+            for (int i = 0; i < 20; i++) {
+                int idx = i;
+                chain = chain.compose(ignored -> outbox.append(conn, new OutboxPublishRequest(
+                        topic, "due-init-" + idx, new JsonObject().put("i", idx), dueAt, 3, "trace-i-" + idx))
+                        .map(id -> {
+                            initialDueIds.add(id);
+                            return null;
+                        }));
+            }
+            return chain;
+        }), 30);
+
+        // 3. Concurrently run 6 polling workers + 4 writers publishing 32 new due events.
+        Promise<Void> startGate = Promise.promise();
+        List<Future<List<Long>>> writerFutures = new ArrayList<>(4);
+        for (int w = 0; w < 4; w++) {
+            int writerIdx = w;
+            writerFutures.add(startGate.future().compose(ignored -> {
+                List<Long> written = new ArrayList<>(8);
+                Future<Void> seq = Future.succeededFuture();
+                for (int j = 0; j < 8; j++) {
+                    int eventIdx = j;
+                    seq = seq.compose(v -> constrainedPool.withTransaction(conn -> outbox.append(conn,
+                            new OutboxPublishRequest(topic, "due-rw-" + writerIdx + "-" + eventIdx,
+                                    new JsonObject().put("w", writerIdx).put("j", eventIdx),
+                                    dueAt, 3, "trace-rw-" + writerIdx + "-" + eventIdx)))
+                            .map(id -> {
+                                written.add(id);
+                                return null;
+                            }));
+                }
+                return seq.map(v -> written);
+            }));
+        }
+
+        List<Future<List<Long>>> pollerFutures = new ArrayList<>(6);
+        for (int p = 0; p < 6; p++) {
+            String owner = "rw-worker-" + p;
+            pollerFutures.add(startGate.future().compose(ignored -> drainTopic(topic, owner, 5)));
+        }
+
+        startGate.complete();
+        await(Future.all(writerFutures), 45);
+        await(Future.all(pollerFutures), 45);
+
+        // Drain any due events written right as pollers saw an empty batch.
+        List<Long> residualClaimed = await(drainTopic(topic, "rw-drain-final", 10), 30);
+
+        Set<Long> expectedDueIds = new HashSet<>(initialDueIds);
+        for (Future<List<Long>> wf : writerFutures) {
+            expectedDueIds.addAll(wf.result());
+        }
+        assertEquals(52, expectedDueIds.size());
+
+        List<Long> claimedDuringRun = new ArrayList<>(residualClaimed);
+        for (Future<List<Long>> pf : pollerFutures) {
+            claimedDuringRun.addAll(pf.result());
+        }
+        assertEquals(52, claimedDuringRun.size());
+        Set<Long> uniqueClaimed = new HashSet<>(claimedDuringRun);
+        assertEquals(expectedDueIds, uniqueClaimed);
+        for (Long id : uniqueClaimed) {
+            assertFalse(preLeasedIds.contains(id), "Pre-leased event claimed early: " + id);
+            assertFalse(delayedIds.contains(id), "Delayed event claimed early: " + id);
+        }
+    }
+
+    private Future<List<Long>> drainTopic(String topic, String lockOwner, int batchSize) {
+        var collected = new ArrayList<Long>();
+        return drainTopicStep(topic, lockOwner, batchSize, collected);
+    }
+
+    private Future<List<Long>> drainTopicStep(String topic, String lockOwner, int batchSize, List<Long> collected) {
+        return outbox.claimBatch(List.of(topic), batchSize, lockOwner, Duration.ofSeconds(30))
+                .compose(batch -> {
+                    if (batch.isEmpty()) {
+                        return Future.succeededFuture(List.copyOf(collected));
+                    }
+                    for (OutboxEvent event : batch) {
+                        collected.add(event.id());
+                    }
+                    return drainTopicStep(topic, lockOwner, batchSize, collected);
+                });
     }
 
     private void vertxSignal(CountDownLatch latch) {
