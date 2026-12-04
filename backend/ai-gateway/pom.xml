@@ -13,7 +13,7 @@
   <artifactId>ai-gateway</artifactId>
   <dependencies>
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-api</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>io.adminplatform</groupId><artifactId>core-http</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.adminplatform</groupId><artifactId>core-infra</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.adminplatform</groupId><artifactId>ledger-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.vertx</groupId><artifactId>vertx-redis-client</artifactId></dependency>
     <dependency><groupId>io.vertx</groupId><artifactId>vertx-mysql-client</artifactId></dependency>

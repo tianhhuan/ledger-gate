@@ -1,11 +1,10 @@
 package io.adminplatform.extension.gateway;
 
+import io.adminplatform.infra.LuaScriptLoader;
 import io.vertx.core.Future;
 import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
 import io.vertx.redis.client.Request;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -40,12 +39,7 @@ final class GwRateLimitAndBudgetService {
     }
 
     static String loadScript(String path) {
-        try (var source = GwRateLimitAndBudgetService.class.getResourceAsStream(path)) {
-            if (source == null) throw new IllegalStateException("Missing gateway script: " + path);
-            return new String(source.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException failure) {
-            throw new IllegalStateException("Could not load gateway script: " + path, failure);
-        }
+        return LuaScriptLoader.load(GwRateLimitAndBudgetService.class, path);
     }
 
     Future<String> check(GwConfigSnapshot.Key key, String deptLimit, Instant now) {

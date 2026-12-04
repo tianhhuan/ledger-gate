@@ -34,6 +34,7 @@
 
   <modules>
     <module>core-api</module>
+    <module>core-infra</module>
     <module>core-runtime</module>
     <module>core-security</module>
     <module>core-persistence</module>

@@ -2,6 +2,7 @@ package io.adminplatform.extension.gateway;
 
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.PageQuery;
+import io.adminplatform.infra.RedisDistributedLock;
 import io.ledger.core.LedgerFacade;
 import io.ledger.core.model.ReconcileReport;
 import io.vertx.core.Future;
@@ -10,16 +11,13 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.mysqlclient.MySQLClient;
-import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
-import io.vertx.redis.client.Request;
 import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.Tuple;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -29,15 +27,13 @@ import static io.adminplatform.extension.gateway.GwHttpSupport.*;
 
 final class GwReconcileService {
     private static final Logger LOG = LoggerFactory.getLogger(GwReconcileService.class);
-    private static final String LOCK_TTL_MS = "60000";
-    private static final String UNLOCK_LUA =
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+    private static final long LOCK_TTL_MS = 60_000L;
     private static final int MAX_REPORT_MISMATCHES = 100;
     private static final int MAX_ERROR_LEN = 500;
 
     private final Vertx vertx;
     private final Pool pool;
-    private final Redis redis;
+    private final RedisDistributedLock distributedLock;
     private final String redisPrefix;
     private final LedgerFacade ledger;
     private final GwAlertService alertService;
@@ -55,7 +51,7 @@ final class GwReconcileService {
                        GwAlertService alertService, long intervalMs) {
         this.vertx = vertx;
         this.pool = pool;
-        this.redis = redis;
+        this.distributedLock = new RedisDistributedLock(redis);
         this.redisPrefix = redisPrefix == null ? "" : redisPrefix;
         this.ledger = ledger;
         this.alertService = alertService;
@@ -217,32 +213,27 @@ final class GwReconcileService {
 
     private Future<JsonObject> withReconcileLock(boolean manual, Supplier<Future<JsonObject>> action) {
         String lockKey = redisPrefix + "gw:lock:reconcile:" + GwLedgerBridge.LEDGER;
-        String token = UUID.randomUUID().toString();
-        return redis.send(Request.cmd(Command.SET).arg(lockKey).arg(token).arg("NX").arg("PX").arg(LOCK_TTL_MS))
-                .compose(acquired -> {
-                    if (acquired == null) {
+        return distributedLock.tryAcquire(lockKey, LOCK_TTL_MS)
+                .compose(maybeLease -> {
+                    if (maybeLease.isEmpty()) {
                         if (manual) {
                             return Future.failedFuture(ApiException.conflict("Reconciliation run is already in progress"));
                         }
                         return Future.succeededFuture(null);
                     }
+                    RedisDistributedLock.LockLease lease = maybeLease.get();
                     Future<JsonObject> run;
                     try {
                         run = action.get();
                     } catch (Throwable syncFailure) {
                         run = Future.failedFuture(syncFailure);
                     }
-                    return run.transform(outcome -> releaseLock(lockKey, token).transform(ignored ->
-                            outcome.succeeded()
+                    return run.transform(outcome -> lease.release()
+                            .recover(ignored -> Future.succeededFuture())
+                            .transform(ignored -> outcome.succeeded()
                                     ? Future.succeededFuture(outcome.result())
                                     : Future.failedFuture(outcome.cause())));
                 });
-    }
-
-    private Future<Void> releaseLock(String lockKey, String token) {
-        return redis.send(Request.cmd(Command.EVAL).arg(UNLOCK_LUA).arg(1).arg(lockKey).arg(token))
-                .<Void>mapEmpty()
-                .recover(ignored -> Future.succeededFuture());
     }
 
     private static JsonObject view(Row row) {

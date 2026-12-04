@@ -1,6 +1,6 @@
 package io.adminplatform.extension.gateway;
 
-import io.adminplatform.http.TraceContext;
+import io.adminplatform.infra.TraceContext;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import java.math.BigInteger;

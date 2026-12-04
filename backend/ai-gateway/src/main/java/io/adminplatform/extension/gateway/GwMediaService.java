@@ -1,7 +1,7 @@
 package io.adminplatform.extension.gateway;
 
 import io.adminplatform.api.TokenAuthenticator;
-import io.adminplatform.http.TraceContext;
+import io.adminplatform.infra.TraceContext;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;

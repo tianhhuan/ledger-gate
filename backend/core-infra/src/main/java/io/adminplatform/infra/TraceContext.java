@@ -1,4 +1,4 @@
-package io.adminplatform.http;
+package io.adminplatform.infra;
 
 import java.security.SecureRandom;
 import java.util.HexFormat;

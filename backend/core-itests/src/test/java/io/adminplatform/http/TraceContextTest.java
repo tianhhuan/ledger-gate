@@ -1,5 +1,6 @@
 package io.adminplatform.http;
 
+import io.adminplatform.infra.TraceContext;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

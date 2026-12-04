@@ -4,7 +4,7 @@ import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.AuthCommands.Identity;
 import io.adminplatform.api.PageQuery;
-import io.adminplatform.http.TraceContext;
+import io.adminplatform.infra.TraceContext;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.json.JsonObject;
