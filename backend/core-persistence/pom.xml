@@ -7,7 +7,7 @@
   <parent>
     <groupId>io.adminplatform</groupId>
     <artifactId>admin-platform</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.8.0-SNAPSHOT</version>
   </parent>
 
   <artifactId>core-persistence</artifactId>
@@ -15,7 +15,46 @@
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-api</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-runtime</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.vertx</groupId><artifactId>vertx-mysql-client</artifactId></dependency>
-    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.4</version><scope>test</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>
-  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin></plugins></build>
+  <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>${project.basedir}/../../db/migrations</directory>
+        <includes>
+          <include>V*.sql</include>
+        </includes>
+        <targetPath>META-INF/ledgergate/migrations</targetPath>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.1.0</version>
+        <executions>
+          <execution>
+            <id>generate-migration-index</id>
+            <phase>process-resources</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <pathconvert pathsep="${line.separator}" property="migration.index">
+                  <sort>
+                    <fileset dir="${project.build.outputDirectory}/META-INF/ledgergate/migrations" includes="V*.sql"/>
+                  </sort>
+                  <flattenmapper/>
+                </pathconvert>
+                <echo file="${project.build.outputDirectory}/META-INF/ledgergate/migrations/index.txt" encoding="UTF-8">${migration.index}${line.separator}</echo>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+    </plugins>
+  </build>
 </project>

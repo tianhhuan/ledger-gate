@@ -3,6 +3,8 @@ set -euo pipefail
 export LC_ALL=C
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+migrations_dir="${DB_MIGRATIONS_DIR:-$repo_root/db/migrations}"
+modules_dir="${DB_MIGRATION_MODULES_DIR:-$migrations_dir/modules}"
 database="${MYSQL_DATABASE:?MYSQL_DATABASE is required}"
 user="${MYSQL_USER:?MYSQL_USER is required}"
 port="${MYSQL_PORT:-3306}"
@@ -41,7 +43,7 @@ mysql_cmd+=(--batch --raw --skip-column-names --unbuffered --skip-force --skip-r
   "--host=$host" "--port=$port" "--user=$user" "--database=$database")
 
 shopt -s nullglob
-migrations=("$repo_root"/db/migrations/V*.sql)
+migrations=("$migrations_dir"/V*.sql)
 (( ${#migrations[@]} > 0 )) || die 'No versioned SQL migrations found'
 
 # Fixed-width versions make the C-locale glob order numeric.
@@ -183,7 +185,7 @@ if [[ -n "$modules_csv" ]]; then
     [[ ! ${seen_modules[$mod]+present} ]] || die "Duplicate module in DB_MIGRATION_MODULES: $mod"
     seen_modules[$mod]=1
 
-    mod_dir="$repo_root/db/migrations/modules/$mod"
+    mod_dir="$modules_dir/$mod"
     [[ -d "$mod_dir" ]] || die "Migration directory not found for module $mod: $mod_dir"
 
     mod_migrations=("$mod_dir"/V*.sql)

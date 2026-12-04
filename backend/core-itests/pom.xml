@@ -7,14 +7,15 @@
   <parent>
     <groupId>io.adminplatform</groupId>
     <artifactId>admin-platform</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.8.0-SNAPSHOT</version>
   </parent>
 
   <artifactId>core-itests</artifactId>
   <dependencies>
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-app</artifactId><version>${project.version}</version><scope>test</scope></dependency>
-    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.4</version><scope>test</scope></dependency>
-    <dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId><version>2.4</version><scope>test</scope></dependency>
+    <dependency><groupId>io.adminplatform</groupId><artifactId>core-testkit</artifactId><version>${project.version}</version><scope>test</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+    <dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId><scope>test</scope></dependency>
   </dependencies>
   <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin></plugins></build>
 </project>

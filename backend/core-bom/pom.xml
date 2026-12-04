@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.adminplatform</groupId>
+    <artifactId>admin-platform</artifactId>
+    <version>1.8.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>core-bom</artifactId>
+  <packaging>pom</packaging>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-dependencies</artifactId>
+        <version>${vertx.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-api</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-infra</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-runtime</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-security</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-persistence</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-http</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-bootstrap</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>core-testkit</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>ledger-core</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>ledger-extension</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>io.adminplatform</groupId><artifactId>ai-gateway</artifactId><version>${project.version}</version></dependency>
+
+      <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>${slf4j.version}</version></dependency>
+      <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>${junit.version}</version></dependency>
+      <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter-api</artifactId><version>${junit.version}</version></dependency>
+      <dependency><groupId>ch.qos.logback</groupId><artifactId>logback-classic</artifactId><version>${logback.version}</version></dependency>
+      <dependency><groupId>org.mindrot</groupId><artifactId>jbcrypt</artifactId><version>${jbcrypt.version}</version></dependency>
+      <dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId><version>${snakeyaml.version}</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

@@ -94,13 +94,13 @@ final class PlatformHttpTest {
         } finally {
             await(env.setup.query("INSERT INTO schema_migrations(version,description,checksum) VALUES ('V002','seed_core','" + previous + "')").execute());
         }
-        await(env.setup.query("UPDATE schema_migrations SET version='V099' WHERE version='V011'").execute());
+        await(env.setup.query("UPDATE schema_migrations SET version='V099' WHERE version='V014'").execute());
         try {
             var response = call("GET", "/health/ready", null, null);
             assertStatus(503, response);
-            assertTrue(json(response).getString("message").contains("V011"));
+            assertTrue(json(response).getString("message").contains("V014"));
         } finally {
-            await(env.setup.query("UPDATE schema_migrations SET version='V011' WHERE version='V099'").execute());
+            await(env.setup.query("UPDATE schema_migrations SET version='V014' WHERE version='V099'").execute());
         }
         await(env.setup.query("RENAME TABLE schema_migrations TO saved_migrations").execute());
         try {

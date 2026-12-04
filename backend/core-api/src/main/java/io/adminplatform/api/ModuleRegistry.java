@@ -7,12 +7,14 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public final class ModuleRegistry {
+    public static final String CORE_VERSION = "1.8.0";
+
     private final List<ModuleInfo> modules;
     private final Set<String> enabledKeys;
 
     public ModuleRegistry(List<AdminExtension> extensions, Set<String> enabledFlags) {
         var discovered = new ArrayList<ModuleInfo>();
-        discovered.add(new ModuleInfo("core", "Admin Platform Core", "1.6.0", "Core administration platform",
+        discovered.add(new ModuleInfo("core", "Admin Platform Core", CORE_VERSION, "Core administration platform",
                 true, true, null, List.of()));
         var keys = new HashSet<String>();
         keys.add("core");

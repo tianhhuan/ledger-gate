@@ -19,7 +19,7 @@ final class ModuleRegistryTest {
 
     @Test void alwaysRegistersCoreAndKeepsDisabledModules() {
         var registry = new ModuleRegistry(List.of(gateway, ledger), Set.of());
-        assertEquals(new ModuleInfo("core", "Admin Platform Core", "1.6.0", "Core administration platform",
+        assertEquals(new ModuleInfo("core", "Admin Platform Core", ModuleRegistry.CORE_VERSION, "Core administration platform",
                 true, true, null, List.of()), registry.modules().getFirst());
         assertEquals(List.of("core", "ai-gateway", "ledger"), registry.modules().stream().map(ModuleInfo::key).toList());
         assertEquals(Set.of("core"), registry.enabledKeys());
