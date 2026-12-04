@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.0] - 2026-12-04
+
+- Extracted shared infrastructure primitives (`AesGcmCryptoService`, `BizIdGenerator`, `LocalFileStorage`, `LuaScriptLoader`, `RedisConcurrencyLimiter`, `RedisDistributedLock`, `TraceContext`) into the new `core-infra` module.
+- Added extension assembly and multi-contract support (`AdminExtension.order()`, `contractResources()`, `registerServices()`, `stop()`, `ExtensionContext.requireService()` / `registerExclusiveService()`), plus pluggable `RealmAuthenticator`, `AuthPrincipal`, and `TenantScope` for multi-realm authentication.
+- Relaxed menu permission namespaces from `(sys|ledger)` to any lowercase three-segment `module:resource:action` code across `V012`, OpenAPI/contract validation, and the admin UI, and added modular SQL migration support via `schema_migrations.module` and `DB_MIGRATION_MODULES`.
+- Added `LedgerFacade.withConnection(SqlConnection)` so callers can compose ledger postings, holds, and account mutations inside an external MySQL transaction without nested connection deadlock.
+- Added the `sys_outbox_event` transactional outbox (`V013`), `OutboxRepository`, and lease-based `OutboxDispatcher` with exponential backoff, dead-letter handling, and `OUTBOX_POLL_INTERVAL_MS` / `OUTBOX_BATCH_SIZE` / `OUTBOX_LEASE_MS` tuning.
+- Fixed concurrent `FOR UPDATE SKIP LOCKED` lock amplification in `OutboxRepository.claimBatch` by aligning the composite index `idx_outbox_poll (status, available_at, id, locked_until)` with `FORCE INDEX (idx_outbox_poll)`.
+
 ## [1.6.0] - 2026-12-04
 
 - Added L1 module discovery through `AdminExtension.descriptor()` and `GET /api/v1/system/modules`. `ModuleRegistry` fails startup when an enabled module has an unavailable dependency. The `sys_menu.module_key` backfill covers directories, pages and permission buttons. Navigation and permissions are filtered by enabled modules, and the frontend registers routes on demand and shows module badges in menu management.
