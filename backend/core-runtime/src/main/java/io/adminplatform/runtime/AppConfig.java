@@ -86,8 +86,8 @@ public record AppConfig(Http http, Database database, Security security, int eve
                         number(values, "AUTH_WORKERS", 4, 1, 32), number(values, "AUTH_WORKER_QUEUE", 32, 1, 512),
                         number(values, "AUTH_BCRYPT_COST", 12, 4, 15)),
                 number(values, "EVENT_CAPACITY", 1024, 1, 20000), extensionFlags,
-                values.entrySet().stream().filter(entry -> entry.getKey().matches("APP_[A-Z0-9_]+_EXTENSION_[A-Z0-9_]+")
-                        && !entry.getKey().endsWith("_ENABLED"))
+                values.entrySet().stream().filter(entry -> (entry.getKey().matches("APP_[A-Z0-9_]+_EXTENSION_[A-Z0-9_]+")
+                        && !entry.getKey().endsWith("_ENABLED")) || entry.getKey().matches("OUTBOX_[A-Z0-9_]+"))
                         .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue)));
     }
 

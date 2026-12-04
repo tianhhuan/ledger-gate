@@ -15,6 +15,7 @@ import io.adminplatform.runtime.AppConfig;
 import io.adminplatform.runtime.EventHub;
 import io.adminplatform.runtime.Events;
 import io.adminplatform.runtime.RuntimeHost;
+import io.adminplatform.security.AdminRealmAuthenticator;
 import io.adminplatform.security.Authentication;
 import io.adminplatform.security.CryptoWorkers;
 import io.adminplatform.security.RedisStore;
@@ -28,16 +29,22 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.Redis;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.List;
 import java.util.ServiceLoader;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 public final class Main {
     private static final Logger LOG = LoggerFactory.getLogger(Main.class);
+    private static final Pattern PERMISSION_PATTERN =
+            Pattern.compile("^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$");
     private Main() {}
 
     public static void main(String[] args) throws Exception {
@@ -55,22 +62,26 @@ public final class Main {
 
     public static Future<Running> start(AppConfig config, List<AdminExtension> extensions) {
         var modules = new ModuleRegistry(extensions, config.enabledExtensionFlags());
-        var plugins = extensions.stream().filter(extension -> {
-            String flag = extension.enableFlag();
-            return flag == null || config.enabledExtensionFlags().contains(flag);
-        }).toList();
-        var contract = new Contract();
+        var plugins = resolveExtensions(config.enabledExtensionFlags(), extensions);
+        var contractResources = plugins.stream()
+                .map(AdminExtension::contractResources)
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .toList();
+        var contract = Contract.load(contractResources);
         if (config.http().instances() > 1 && config.http().port() == 0)
             throw new IllegalArgumentException("HTTP_PORT must be explicit when HTTP_INSTANCES exceeds one");
         var runtime = new RuntimeHost(config.http().instances());
         var vertx = runtime.vertx();
         var pool = MySqlPools.create(vertx, config.database());
+        var outboxRepository = new OutboxRepository(pool);
         var extensionSettings = new HashMap<>(config.extensionSettings());
         extensionSettings.put("REDIS_KEY_PREFIX", config.security().redisPrefix());
         var extensionContext = new ExtensionContext(extensionSettings);
         extensionContext.registerService(ModuleRegistry.class, modules);
         extensionContext.registerService(Vertx.class, vertx);
         extensionContext.registerService(Pool.class, pool);
+        extensionContext.registerService(OutboxRepository.class, outboxRepository);
         var redis = Redis.createClient(vertx, config.security().redisUri());
         extensionContext.registerService(Redis.class, redis);
         var store = new RedisStore(redis, config.security().redisPrefix());
@@ -80,6 +91,7 @@ public final class Main {
         var sessions = new Sessions(store, config.security().singleSession());
         var auth = new Authentication(vertx, config.security(), store, sessions, users, configs::authenticationSettings, workers);
         extensionContext.registerService(io.adminplatform.api.TokenAuthenticator.class, auth::authenticate);
+        extensionContext.registerAuthenticator(new AdminRealmAuthenticator(auth));
         extensionContext.registerService(SseTicketService.class, new SseTicketService() {
             @Override
             public Future<JsonObject> issueTicket(AuthCommands.Identity identity, String purpose) {
@@ -118,6 +130,8 @@ public final class Main {
                 .toList();
         var audit = new AuditLogRepository(pool);
         var auditConsumer = new AuditConsumer(vertx, audit);
+        var outboxDispatcher = OutboxDispatcher.fromContext(vertx, outboxRepository, extensionContext);
+        outboxDispatcher.start();
         var readiness = new Readiness(new SchemaBaseline(pool), store);
         var operations = new Operations(users, new RoleRepository(pool), new MenuRepository(pool), new DeptRepository(pool),
                 new DictRepository(pool), configs, audit, new DashboardRepository(pool), auth, sessions, workers, hub, readiness, modules);
@@ -133,7 +147,8 @@ public final class Main {
                         new DeploymentOptions().setInstances(config.http().instances())))
                 .map(deployment -> new Running(() -> {
                     var closed = io.vertx.core.Promise.<Void>promise();
-                    vertx.undeploy(deployment).eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
+                    vertx.undeploy(deployment).eventually(outboxDispatcher::stop)
+                            .eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
                             .eventually(() -> Future.join(pool.close(), redis.close()))
                             .onComplete(cleanup -> {
                                 workers.close();
@@ -147,7 +162,7 @@ public final class Main {
                 })).recover(failure -> {
                     workers.close();
                     var closed = io.vertx.core.Promise.<Void>promise();
-                    return stopExtensions(plugins).eventually(auditConsumer::close)
+                    return outboxDispatcher.stop().eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
                             .eventually(() -> Future.join(pool.close(), redis.close()))
                             .eventually(() -> {
                                 Thread.ofVirtual().start(() -> runtime.close().onComplete(closed));
@@ -159,7 +174,18 @@ public final class Main {
                 });
     }
 
-    private static Future<Void> stopExtensions(List<AdminExtension> extensions) {
+    static List<AdminExtension> resolveExtensions(Set<String> enabledFlags, List<AdminExtension> extensions) {
+        return extensions.stream()
+                .filter(extension -> {
+                    String flag = extension.enableFlag();
+                    return flag == null || enabledFlags.contains(flag);
+                })
+                .sorted(Comparator.comparingInt(AdminExtension::order)
+                        .thenComparing(extension -> extension.getClass().getName()))
+                .toList();
+    }
+
+    static Future<Void> stopExtensions(List<AdminExtension> extensions) {
         return Future.join(extensions.reversed().stream()
                 .map(extension -> Future.succeededFuture().compose(ignored -> extension.stop())).toList()).mapEmpty();
     }
@@ -183,7 +209,7 @@ public final class Main {
         contract.operations().stream().filter(op -> !op.extension()).map(Contract.Operation::permission).filter(java.util.Objects::nonNull).forEach(permissions::add);
         for (AdminExtension extension : extensions) {
             for (String permission : extension.permissions()) {
-                if (!permission.matches("(sys|gw):[a-z][a-z0-9-]*:[a-z][a-z0-9-]*") || permission.length() > 128)
+                if (permission == null || permission.length() > 128 || !PERMISSION_PATTERN.matcher(permission).matches())
                     throw new IllegalArgumentException("Invalid extension permission " + permission);
                 permissions.add(permission);
             }
