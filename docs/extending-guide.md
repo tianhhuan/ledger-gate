@@ -4,7 +4,7 @@ LedgerGate 通过 Java SPI 装配模块。单机和部署示例默认启用 `led
 
 ## 第 1 步 · 追加 SQL 迁移
 
-在 `db/migrations/` 中使用下一个可用版本号追加迁移。示例读取固定内容，迁移创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。为目录、页面及按钮填写与扩展描述一致的 `module_key`，以便按启用模组过滤导航和权限。
+按当前已提交的迁移版本选择下一个根迁移编号（如 `db/migrations/V014__demo_note_menu.sql`），或使用 `V012` 引入的模块化迁移目录 `db/migrations/modules/<module>/V001__init.sql` 并通过 `DB_MIGRATION_MODULES=<module>` 启用。示例读取固定内容，迁移创建页面入口和读权限。业务数据需要持久化时，在同版本追加相应 DDL 和索引。为目录、页面及按钮填写与扩展描述一致的 `module_key`，以便按启用模组过滤导航和权限。
 
 ```sql
 INSERT INTO sys_menu (type, title, route_name, path, icon, module_key)

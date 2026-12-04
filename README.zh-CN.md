@@ -36,7 +36,7 @@ LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与�
    unset BOOTSTRAP_ADMIN_PASSWORD_HASH
    ```
 
-   在 `.env` 中对包含 shell 特殊字符的值加引号。迁移脚本顺序执行 `V001` 至 `V011` 并记录各自的 SHA-256。初始管理员密码哈希仅用于 `V002`。
+   在 `.env` 中对包含 shell 特殊字符的值加引号。迁移脚本顺序执行 `V001` 至 `V013` 并记录各自的 SHA-256。初始管理员密码哈希仅用于 `V002`。对于已运行 `V001`–`V011` 的老库，直接执行 `scripts/db-migrate.sh` 即可平滑升级：`db-migrate.sh` 会兼容旧版 `schema_migrations` 表结构，`V012` 自动为既有记录补齐 `module = 'legacy'` 并放宽 `sys_menu` 权限命名空间约束，`V013` 创建 `sys_outbox_event` 事务发件箱表，不会重放历史版本。之后可通过 `DB_MIGRATION_MODULES` 按需启用 `db/migrations/modules/<module>/` 下的模块化迁移。
 
 3. 在同一终端构建并启动后端。
 
@@ -67,6 +67,7 @@ LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与�
 | 目录 | 职责 |
 | --- | --- |
 | `backend/core-{api,runtime,security,persistence,http,app}` | 管理接口、扩展运行时、鉴权、Reactive 持久层、HTTP 与应用入口 |
+| `backend/core-infra` | 共享基础设施组件（AES-GCM 加解密、Redis 分布式锁与并发限流、本地文件存储、W3C TraceContext、业务 ID 生成） |
 | `backend/ledger-core`、`backend/ledger-extension` | 复式账本领域及 MySQL 适配层、管理后台集成 |
 | `backend/ai-gateway`、`backend/core-itests` | AI 网关运行时、契约测试、单测与集成测试 |
 | `frontend/` | Vue 3 管理台、生成的 API 类型与 TypeScript 单测 |
@@ -90,6 +91,8 @@ LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与�
 | `APP_AI_GATEWAY_EXTENSION_CONCURRENCY_LEASE_MS` | v1.5.0 新增，默认 `600000` 毫秒，范围 1000–3600000 毫秒。 |
 | `APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN` | v1.5.0 新增，留空禁用 `/metrics`，抓取需配置随机 Bearer Token。 |
 | `APP_AI_GATEWAY_EXTENSION_ALERT_EVAL_INTERVAL_MS`、`APP_AI_GATEWAY_EXTENSION_RECONCILE_INTERVAL_MS` | 分别默认 `60000` 和 `3600000` 毫秒，填零关闭对应调度。 |
+| `DB_MIGRATION_MODULES` | 可选的逗号分隔迁移模块列表，对应 `db/migrations/modules/<module>/`（需先应用 `V012`，`legacy` 为保留名），默认留空。 |
+| `OUTBOX_POLL_INTERVAL_MS`、`OUTBOX_BATCH_SIZE`、`OUTBOX_LEASE_MS` | 事务发件箱轮询参数，分别默认 `1000` 毫秒、`20` 条和 `30000` 毫秒（仅当注册了至少一个 `OutboxHandler` 时启用轮询）。 |
 
 单机与 Compose 示例均使用 `ledger_gate` 作为库名和数据库用户名。已有 Compose 数据库应在部署环境中继续使用原有的 `MYSQL_DATABASE` 和 `MYSQL_USER`。若要更新种子数据写入的站点名，在管理台的系统配置中将 `site.name` 设为 `LedgerGate`。
 

@@ -8,6 +8,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-ledger_gate}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
       BOOTSTRAP_ADMIN_PASSWORD_HASH: ${BOOTSTRAP_ADMIN_PASSWORD_HASH:-}
+      DB_MIGRATION_MODULES: ${DB_MIGRATION_MODULES:-}
     ports:
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
@@ -78,6 +79,9 @@ services:
       AUTH_WORKER_QUEUE: ${AUTH_WORKER_QUEUE:-32}
       AUTH_BCRYPT_COST: ${AUTH_BCRYPT_COST:-12}
       EVENT_CAPACITY: ${EVENT_CAPACITY:-1024}
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-1000}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
+      OUTBOX_LEASE_MS: ${OUTBOX_LEASE_MS:-30000}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:InitialRAMPercentage=15 -XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true}
     volumes:
       - avatar-data:/var/lib/admin-platform/avatars

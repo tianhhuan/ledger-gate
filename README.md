@@ -36,7 +36,7 @@ Install Java 21, Maven 3.9+, Node.js 20.19+ or 22.12+ for the UI build, the MySQ
    unset BOOTSTRAP_ADMIN_PASSWORD_HASH
    ```
 
-   Quote shell-sensitive values in `.env`. The migration script applies `V001` through `V011` in order and records their SHA-256 checksums. The bootstrap hash is only needed for `V002`.
+   Quote shell-sensitive values in `.env`. The migration script applies `V001` through `V013` in order and records their SHA-256 checksums. The bootstrap hash is only needed for `V002`. For existing `V001`–`V011` databases upgrading to `V012` and `V013`, `scripts/db-migrate.sh` automatically detects the legacy `schema_migrations` layout, backfills existing rows as `module = 'legacy'` via `V012` (which also relaxes `sys_menu.permission` namespaces), and creates the `sys_outbox_event` table via `V013` without replaying prior versions. Optional module migrations under `db/migrations/modules/<module>/` can then be enabled with `DB_MIGRATION_MODULES`.
 
 3. In the same terminal, build and start the backend.
 
@@ -67,6 +67,7 @@ Planned work includes declarative posting templates, improved automatic release 
 | Directory | Responsibility |
 | --- | --- |
 | `backend/core-{api,runtime,security,persistence,http,app}` | Admin API, extension lifecycle, security, reactive persistence, HTTP and application entry point |
+| `backend/core-infra` | Shared infrastructure utilities (AES-GCM crypto, Redis locks and concurrency limiters, local file storage, W3C trace context, business IDs) |
 | `backend/ledger-core`, `backend/ledger-extension` | Ledger domain and MySQL adapter, plus admin integration |
 | `backend/ai-gateway`, `backend/core-itests` | AI gateway runtime and contract, unit and integration tests |
 | `frontend/` | Vue 3 console, generated API types and TypeScript tests |
@@ -90,6 +91,8 @@ Planned work includes declarative posting templates, improved automatic release 
 | `APP_AI_GATEWAY_EXTENSION_CONCURRENCY_LEASE_MS` | New in v1.5.0. Default `600000` ms, accepted range 1000–3600000. |
 | `APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN` | New in v1.5.0. Empty disables `/metrics`. Set a random bearer token for scraping. |
 | `APP_AI_GATEWAY_EXTENSION_ALERT_EVAL_INTERVAL_MS`, `APP_AI_GATEWAY_EXTENSION_RECONCILE_INTERVAL_MS` | Default `60000` and `3600000`. Use zero to disable the corresponding schedule. |
+| `DB_MIGRATION_MODULES` | Optional comma-separated migration module names under `db/migrations/modules/` (requires `V012`; `legacy` is reserved). Empty by default. |
+| `OUTBOX_POLL_INTERVAL_MS`, `OUTBOX_BATCH_SIZE`, `OUTBOX_LEASE_MS` | Transactional outbox poller settings. Defaults: `1000` ms, `20`, and `30000` ms (active only when at least one `OutboxHandler` is registered). |
 
 The local and Compose examples both use `ledger_gate` as the database and database user. For an existing Compose database, keep its current `MYSQL_DATABASE` and `MYSQL_USER` values in the deployment environment. To update a seeded display name, set `site.name` to `LedgerGate` in the console’s system configuration.
 
