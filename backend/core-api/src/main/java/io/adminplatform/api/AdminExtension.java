@@ -22,6 +22,12 @@ public interface AdminExtension {
         return new ModuleDescriptor(key, name.isEmpty() ? provider.getName() : name, "0.0.0", "", List.of());
     }
 
+    /** Initialization order; lower values initialize first and stop last. */
+    default int order() { return 0; }
+
+    /** Classpath resource paths of OpenAPI JSON fragments contributed by this extension. */
+    default List<String> contractResources() { return List.of(); }
+
     /** A null flag leaves the extension enabled; a named flag opts in. */
     default String enableFlag() { return null; }
 

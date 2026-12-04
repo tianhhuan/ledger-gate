@@ -1,0 +1,126 @@
+{
+  "paths": {
+    "/api/v1/mall/products": {
+      "get": {
+        "operationId": "mallListProducts",
+        "x-extension": true,
+        "security": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallProductList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mall/orders": {
+      "post": {
+        "operationId": "mallCreateOrder",
+        "x-extension": true,
+        "x-permission": "mall:order:create",
+        "security": [
+          {
+            "MallBearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MallOrderCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallOrderView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mall/slow-export": {
+      "get": {
+        "operationId": "mallSlowExport",
+        "x-extension": true,
+        "x-no-timeout": true,
+        "security": [
+          {
+            "MallBearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "MallBearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,19}$",
+        "maxLength": 20
+      },
+      "MallProductList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        }
+      },
+      "MallOrderCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["productId"],
+        "properties": {
+          "productId": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      },
+      "MallOrderView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      }
+    }
+  }
+}

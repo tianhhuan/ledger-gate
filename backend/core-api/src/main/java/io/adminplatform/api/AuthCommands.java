@@ -9,5 +9,30 @@ public final class AuthCommands {
     public record Tokens(String tokenType, String accessToken, long accessTokenExpiresIn,
                          String refreshToken, long refreshTokenExpiresIn, String sessionId) {}
     public record AuthenticatedTokens(Tokens tokens, String userId, String username) {}
-    public record Identity(Actor actor, String sessionId) {}
+    public record Identity(Actor actor, String sessionId) implements AuthPrincipal {
+        @Override
+        public long id() {
+            return Long.parseUnsignedLong(actor.id());
+        }
+
+        @Override
+        public String realm() {
+            return "admin";
+        }
+
+        @Override
+        public String subjectName() {
+            return actor.username();
+        }
+
+        @Override
+        public TenantScope tenantScope() {
+            return TenantScope.platform();
+        }
+
+        @Override
+        public boolean permits(String permission) {
+            return actor.permits(permission);
+        }
+    }
 }

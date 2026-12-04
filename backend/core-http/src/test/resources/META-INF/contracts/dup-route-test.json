@@ -1,0 +1,21 @@
+{
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "customLiveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

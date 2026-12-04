@@ -3,10 +3,14 @@ package io.adminplatform.http;
 import io.adminplatform.api.AdminExtension;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.AuthCommands.Identity;
+import io.adminplatform.api.AuthPrincipal;
 import io.adminplatform.api.ExtensionContext;
+import io.adminplatform.api.RealmAuthenticator;
 import io.adminplatform.api.WriteCommand;
+import io.adminplatform.infra.TraceContext;
 import io.adminplatform.runtime.AppConfig;
 import io.adminplatform.runtime.Events;
+import io.adminplatform.security.AdminRealmAuthenticator;
 import io.vertx.core.Future;
 import io.vertx.core.VerticleBase;
 import io.vertx.core.http.HttpMethod;
@@ -32,8 +36,6 @@ import java.util.concurrent.TimeUnit;
 
 public final class HttpVerticle extends VerticleBase {
     private static final Logger LOG = LoggerFactory.getLogger(HttpVerticle.class);
-    private static final String STREAM = "/api/v1/monitor/events/stream";
-    private static final String GATEWAY_STREAM = "/api/v1/gw/monitor/stream";
     private final AppConfig.Http config;
     private final Contract contract;
     private final Operations operations;
@@ -46,7 +48,15 @@ public final class HttpVerticle extends VerticleBase {
 
     public HttpVerticle(AppConfig.Http config, Contract contract, Operations operations, Events events,
                         List<AdminExtension.Route> extensions, Map<String, Function<RoutingContext, Future<?>>> contractHandlers) {
-        this(config, contract, operations, events, extensions, contractHandlers, List.of(), new ExtensionContext());
+        this(config, contract, operations, events, extensions, contractHandlers, List.of(), defaultExtensionContext(operations));
+    }
+
+    private static ExtensionContext defaultExtensionContext(Operations operations) {
+        var ctx = new ExtensionContext();
+        if (operations != null && operations.auth() != null) {
+            ctx.registerAuthenticator(new AdminRealmAuthenticator(operations.auth()));
+        }
+        return ctx;
     }
 
     public HttpVerticle(AppConfig.Http config, Contract contract, Operations operations, Events events,
@@ -64,7 +74,7 @@ public final class HttpVerticle extends VerticleBase {
 
     @Override public Future<?> start() {
         var router = Router.router(vertx);
-        var avatars = new Avatars(config.avatarDir(), operations.users());
+        var avatars = new Avatars(config.avatarDir(), operations == null ? null : operations.users());
         router.route().handler(this::requestId);
         if (!config.corsOrigin().isBlank()) router.route().handler(CorsHandler.create().addOrigin(config.corsOrigin())
                 .allowedMethods(Set.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS))
@@ -77,7 +87,7 @@ public final class HttpVerticle extends VerticleBase {
                 .forEach(op -> register(router, op, avatars));
         router.get("/avatars/:name").handler(avatars::read);
         extensions.forEach(extension -> router.route(extension.method(), extension.path())
-                .handler(ctx -> authenticate(ctx, extension.permission() == null))
+                .handler(ctx -> authenticate(ctx, extension.permission() == null, AdminRealmAuthenticator.SCHEME))
                 .handler(ctx -> permission(ctx, extension.permission()))
                 .handler(extension.handler()));
         router.route().handler(ctx -> ctx.fail(ApiException.missing()));
@@ -97,8 +107,17 @@ public final class HttpVerticle extends VerticleBase {
         Route route = router.route(op.method(), op.route()).setName(op.id());
         route.handler(ctx -> {
             ctx.put("operation", op);
+            if (op.noTimeout() || op.stream()) {
+                Long timerId = ctx.get("timeoutTimerId");
+                if (timerId != null) {
+                    vertx.cancelTimer(timerId);
+                    ctx.remove("timeoutTimerId");
+                }
+            }
             if (op.audit()) RequestLifecycle.get(ctx).add(() -> audit(ctx, op));
-            if (!op.module().equals("health")) operations.readiness().require();
+            if (operations != null && operations.readiness() != null && !op.module().equals("health")) {
+                operations.readiness().require();
+            }
             if (op.mediaType() != null && !ctx.request().isEnded()) ctx.request().pause();
             ctx.next();
         });
@@ -107,12 +126,16 @@ public final class HttpVerticle extends VerticleBase {
                 // Tickets have their own authentication path and must never enter bearer authentication.
                 var params = contract.parameters(op, ctx);
                 String permission = op.permission() == null ? "sys:event:stream" : op.permission();
-                operations.auth().consumeTicket((String) params.get("ticket"), permission).onComplete(result -> {
-                    if (!active(ctx)) return;
-                    if (result.failed()) ctx.fail(result.cause());
-                    else { ctx.put("identity", result.result()); ctx.next(); }
-                });
-            } else authenticate(ctx, op.publicRoute());
+                if (operations != null && operations.auth() != null) {
+                    operations.auth().consumeTicket((String) params.get("ticket"), permission).onComplete(result -> {
+                        if (!active(ctx)) return;
+                        if (result.failed()) ctx.fail(result.cause());
+                        else completeAuthentication(ctx, result.result());
+                    });
+                } else {
+                    authenticateStreamFallback(ctx, op, (String) params.get("ticket"));
+                }
+            } else authenticate(ctx, op.publicRoute(), op.securityScheme());
         });
         route.handler(ctx -> permission(ctx, op.permission()));
         if (op.mediaType() != null) {
@@ -183,22 +206,69 @@ public final class HttpVerticle extends VerticleBase {
         throw ApiException.invalid("body", "Expected application/json");
     }
 
-    private void authenticate(RoutingContext ctx, boolean publicRoute) {
+    private void authenticate(RoutingContext ctx, boolean publicRoute, String securityScheme) {
         if (publicRoute) { ctx.next(); return; }
+        String scheme = securityScheme == null ? AdminRealmAuthenticator.SCHEME : securityScheme;
+        RealmAuthenticator authenticator = extensionContext.getAuthenticator(scheme).orElse(null);
+        if (authenticator == null) {
+            LOG.atError().addKeyValue("requestId", (String) ctx.get("requestId"))
+                    .addKeyValue("scheme", scheme)
+                    .addKeyValue("path", ctx.normalizedPath())
+                    .log("No RealmAuthenticator registered for security scheme");
+            ctx.fail(new ApiException(500, "INTERNAL_ERROR", "Authentication scheme is not configured"));
+            return;
+        }
         List<String> headers = ctx.request().headers().getAll("Authorization");
         if (headers.size() != 1 || !headers.getFirst().matches("(?i:Bearer) [A-Za-z0-9_.-]+"))
             throw ApiException.unauthorized();
-        operations.auth().authenticate(headers.getFirst().substring(7)).onComplete(result -> {
+        authenticator.authenticate(ctx, headers.getFirst().substring(7)).onComplete(result -> {
             if (!active(ctx)) return;
             if (result.failed()) ctx.fail(result.cause());
-            else { ctx.put("identity", result.result()); ctx.next(); }
+            else completeAuthentication(ctx, result.result());
         });
     }
 
-    private void permission(RoutingContext ctx, String permission) {
-        Identity identity = ctx.get("identity");
-        if (permission != null && (identity == null || !identity.actor().permits(permission))) throw ApiException.forbidden();
+    private void authenticateStreamFallback(RoutingContext ctx, Contract.Operation op, String ticket) {
+        RealmAuthenticator authenticator = extensionContext.getAuthenticator(op.securityScheme()).orElse(null);
+        if (authenticator == null) {
+            LOG.atError().addKeyValue("requestId", (String) ctx.get("requestId"))
+                    .addKeyValue("operation", op.id())
+                    .addKeyValue("scheme", op.securityScheme())
+                    .log("No stream authenticator available for security scheme");
+            ctx.fail(new ApiException(500, "INTERNAL_ERROR", "Stream authentication is not configured"));
+            return;
+        }
+        authenticator.authenticate(ctx, ticket).onComplete(result -> {
+            if (!active(ctx)) return;
+            if (result.failed()) ctx.fail(result.cause());
+            else completeAuthentication(ctx, result.result());
+        });
+    }
+
+    private static void completeAuthentication(RoutingContext ctx, AuthPrincipal principal) {
+        if (principal == null) {
+            ctx.fail(ApiException.unauthorized());
+            return;
+        }
+        ctx.put("principal", principal);
+        if (principal instanceof Identity identity) {
+            ctx.put("identity", identity);
+        }
         ctx.next();
+    }
+
+    private void permission(RoutingContext ctx, String permission) {
+        AuthPrincipal principal = principal(ctx);
+        if (permission != null && (principal == null || !principal.permits(permission))) throw ApiException.forbidden();
+        ctx.next();
+    }
+
+    private static AuthPrincipal principal(RoutingContext ctx) {
+        Object value = ctx.get("principal");
+        if (value instanceof AuthPrincipal principal) return principal;
+        Object legacy = ctx.get("identity");
+        if (legacy instanceof AuthPrincipal principal) return principal;
+        return null;
     }
 
     private void requestId(RoutingContext ctx) {
@@ -224,29 +294,32 @@ public final class HttpVerticle extends VerticleBase {
     }
 
     private void timeout(RoutingContext ctx) {
-        if (!(ctx.request().method().equals(HttpMethod.GET)
-                && (STREAM.equals(ctx.normalizedPath()) || GATEWAY_STREAM.equals(ctx.normalizedPath())))) {
-            long timer = vertx.setTimer(config.timeoutMs(), ignored -> {
-                if (active(ctx) && !ctx.response().headWritten()) {
-                    if ("/health/ready".equals(ctx.normalizedPath()))
-                        ctx.fail(new ApiException(503, "SERVICE_UNAVAILABLE", "Readiness check timed out"));
-                    else ctx.fail(new ApiException(504, "REQUEST_TIMEOUT", "Request timed out"));
-                }
-            });
-            RequestLifecycle.get(ctx).add(() -> vertx.cancelTimer(timer));
-        }
+        long timer = vertx.setTimer(config.timeoutMs(), ignored -> {
+            if (active(ctx) && !ctx.response().headWritten()) {
+                if ("/health/ready".equals(ctx.normalizedPath()))
+                    ctx.fail(new ApiException(503, "SERVICE_UNAVAILABLE", "Readiness check timed out"));
+                else ctx.fail(new ApiException(504, "REQUEST_TIMEOUT", "Request timed out"));
+            }
+        });
+        ctx.put("timeoutTimerId", timer);
+        RequestLifecycle.get(ctx).add(() -> vertx.cancelTimer(timer));
         ctx.next();
     }
 
     private void audit(RoutingContext ctx, Contract.Operation op) {
-        Identity identity = ctx.get("identity");
+        if (events == null) return;
+        AuthPrincipal principal = principal(ctx);
         String action = op.id();
         String target = ctx.get("auditTargetId");
         if (target == null) target = ctx.pathParams().values().stream().reduce((first, last) -> last).orElse(null);
         var client = Operations.client(ctx);
         String outcome = status(ctx) >= 400 ? "FAILED" : "SUCCESS";
-        events.audit(new JsonObject().put("actorUserId", identity == null ? ctx.get("auditUserId") : identity.actor().id())
-                .put("actorUsername", identity == null ? ctx.get("auditUsername") : identity.actor().username())
+        String actorUserId = principal == null
+                ? ctx.get("auditUserId")
+                : (principal instanceof Identity identity ? identity.actor().id() : Long.toUnsignedString(principal.id()));
+        String actorUsername = principal == null ? ctx.get("auditUsername") : principal.subjectName();
+        events.audit(new JsonObject().put("actorUserId", actorUserId)
+                .put("actorUsername", actorUsername)
                 .put("module", op.module()).put("action", action).put("targetType", op.module()).put("targetId", target)
                 .put("summary", action).put("requestId", (String) ctx.get("requestId")).put("ip", client.ip())
                 .put("userAgent", client.userAgent()).put("status", outcome).put("durationMs", elapsed(ctx)));
