@@ -10,7 +10,7 @@ public final class SchemaBaseline {
     public SchemaBaseline(Pool pool) { this.pool = pool; }
 
     public Future<Void> verify() {
-        return pool.query("SELECT version FROM schema_migrations WHERE version IN ('V001','V002','V011')")
+        return pool.query("SELECT DISTINCT version FROM schema_migrations WHERE version IN ('V001','V002','V011')")
                 .execute().recover(failure -> {
                     if (failure instanceof MySQLException mysql && mysql.getErrorCode() == 1146)
                         return Future.failedFuture("schema_migrations is missing; apply migrations through V011");

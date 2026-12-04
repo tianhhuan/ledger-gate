@@ -60,7 +60,7 @@ const schema = z.object({
   const invalid = (key: keyof typeof fields, message: string) => context.addIssue({ code: 'custom', path: [key], message })
   if (fields.type === 'BUTTON') {
     if (!fields.parentId) invalid('parentId', '按钮必须属于一个页面')
-    if (!/^(sys|ledger):[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(fields.permission)) invalid('permission', '使用 sys 或 ledger 权限格式，例如 ledger:account:read')
+    if (!/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(fields.permission)) invalid('permission', '使用三段式权限格式（module:resource:action），例如 sys:user:read')
     return
   }
   if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(fields.routeName)) invalid('routeName', '以字母开头，仅使用字母、数字、下划线或短横线')

@@ -5708,7 +5708,7 @@ components:
     Permission:
       type: string
       maxLength: 128
-      pattern: ^(sys|ledger):[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$
+      pattern: ^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$
     Code:
       type: string
       maxLength: 64

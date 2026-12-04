@@ -15,6 +15,9 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ContractTest {
+    private static final Pattern PERMISSION_PATTERN =
+            Pattern.compile("^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$");
+
     @Test void bundledRoutingAndValidationMatchOpenApiAndSeed() throws Exception {
         Map<String, Object> yaml = new Yaml().load(Files.readString(root().resolve("contracts/openapi.yaml")));
         var contract = new Contract();
@@ -34,6 +37,17 @@ final class ContractTest {
         assertEquals(snapshot, contract.specification());
         assertEquals(159, contract.operations().size());
         assertEquals(159, contract.operations().stream().map(Contract.Operation::id).distinct().count());
+
+        JsonObject permissionSchema = snapshot.getJsonObject("components").getJsonObject("schemas").getJsonObject("Permission");
+        assertEquals(PERMISSION_PATTERN.pattern(), permissionSchema.getString("pattern"));
+        assertEquals(128, permissionSchema.getInteger("maxLength"));
+        for (Contract.Operation op : contract.operations()) {
+            if (op.permission() != null) {
+                assertTrue(op.permission().length() <= 128, "Permission exceeds 128 chars: " + op.permission());
+                assertTrue(PERMISSION_PATTERN.matcher(op.permission()).matches(),
+                        "Invalid permission format: " + op.permission());
+            }
+        }
 
         assertPermissions(contract, false, "sys", 35, seedCodes("V002__seed_core.sql", "sys"));
         var ledgerPermissions = seedCodes("V004__ledger_admin_seed.sql", "ledger");
