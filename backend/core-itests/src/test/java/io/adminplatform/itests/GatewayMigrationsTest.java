@@ -35,18 +35,21 @@ final class GatewayMigrationsTest {
             env.migrate(10, true);
             env.migrate(11, true);
             assertModuleBackfill(env);
+            env.migrate(12, true);
+            env.migrate(13, true);
 
             var expected = new ArrayList<JsonObject>();
             Path root = ContractTest.root();
             try (var files = Files.list(root.resolve("db/migrations"))) {
                 for (Path file : files.filter(path -> path.getFileName().toString().matches("V[0-9]{3}__.*\\.sql")).sorted().toList()) {
                     String filename = file.getFileName().toString();
-                    expected.add(new JsonObject().put("version", filename.substring(0, 4))
+                    expected.add(new JsonObject().put("module", "legacy")
+                            .put("version", filename.substring(0, 4))
                             .put("description", filename.substring(6, filename.length() - 4).replace('_', ' '))
                             .put("checksum", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))));
                 }
             }
-            assertEquals(11, expected.size());
+            assertEquals(13, expected.size());
             assertEquals(expected, history(env));
 
             // Take a snapshot after changing the seed data to ensure replay preserves operator edits.
@@ -119,7 +122,7 @@ final class GatewayMigrationsTest {
 
     private static List<JsonObject> history(TestEnvironment env) throws Exception {
         var result = new ArrayList<JsonObject>();
-        await(env.setup.query("SELECT version,description,checksum FROM schema_migrations ORDER BY version").execute())
+        await(env.setup.query("SELECT module,version,description,checksum FROM schema_migrations ORDER BY module, version").execute())
                 .forEach(row -> result.add(row.toJson()));
         return result;
     }
