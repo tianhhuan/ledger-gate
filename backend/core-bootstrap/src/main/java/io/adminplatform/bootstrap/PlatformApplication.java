@@ -119,11 +119,13 @@ public final class PlatformApplication {
         });
         List<AdminExtension.Route> routes;
         Map<String, Function<RoutingContext, Future<?>>> contractHandlers;
+        OutboxDispatcher outboxDispatcher;
         try {
             plugins.forEach(extension -> extension.registerServices(extensionContext));
             plugins.forEach(extension -> extension.initialize(extensionContext));
             routes = routes(plugins, contract);
             contractHandlers = contractHandlers(plugins, contract);
+            outboxDispatcher = OutboxDispatcher.fromContext(vertx, outboxRepository, extensionContext);
         } catch (RuntimeException failure) {
             workers.close();
             return stopExtensions(plugins).eventually(pool::close).eventually(redis::close).eventually(runtime::close)
@@ -144,8 +146,6 @@ public final class PlatformApplication {
                 .toList();
         var audit = new AuditLogRepository(pool);
         var auditConsumer = new AuditConsumer(vertx, audit);
-        var outboxDispatcher = OutboxDispatcher.fromContext(vertx, outboxRepository, extensionContext);
-        outboxDispatcher.start();
         var readiness = new Readiness(new SchemaBaseline(pool), store);
         var operations = new Operations(users, new RoleRepository(pool), new MenuRepository(pool), new DeptRepository(pool),
                 new DictRepository(pool), configs, audit, new DashboardRepository(pool), auth, sessions, workers, hub, readiness, modules);
@@ -159,21 +159,24 @@ public final class PlatformApplication {
         })).compose(ignored -> vertx.deployVerticle(() -> new HttpVerticle(config.http(), contract, operations, events,
                         routes, contractHandlers, plugins, extensionContext),
                         new DeploymentOptions().setInstances(config.http().instances())))
-                .map(deployment -> new Running(() -> {
-                    var closed = Promise.<Void>promise();
-                    vertx.undeploy(deployment).eventually(outboxDispatcher::stop)
-                            .eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
-                            .eventually(() -> Future.join(pool.close(), redis.close()))
-                            .onComplete(cleanup -> {
-                                workers.close();
-                                // Complete outside the event loop being shut down.
-                                Thread.ofVirtual().start(() -> runtime.close().onComplete(stopped -> {
-                                    if (cleanup.failed()) closed.fail(cleanup.cause());
-                                    else closed.handle(stopped);
-                                }));
-                            });
-                    return closed.future();
-                })).recover(failure -> {
+                .map(deployment -> {
+                    outboxDispatcher.start();
+                    return new Running(() -> {
+                        var closed = Promise.<Void>promise();
+                        vertx.undeploy(deployment).eventually(outboxDispatcher::stop)
+                                .eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)
+                                .eventually(() -> Future.join(pool.close(), redis.close()))
+                                .onComplete(cleanup -> {
+                                    workers.close();
+                                    // Complete outside the event loop being shut down.
+                                    Thread.ofVirtual().start(() -> runtime.close().onComplete(stopped -> {
+                                        if (cleanup.failed()) closed.fail(cleanup.cause());
+                                        else closed.handle(stopped);
+                                    }));
+                                });
+                        return closed.future();
+                    });
+                }).recover(failure -> {
                     workers.close();
                     var closed = Promise.<Void>promise();
                     return outboxDispatcher.stop().eventually(() -> stopExtensions(plugins)).eventually(auditConsumer::close)

@@ -507,6 +507,176 @@ final class Phase0RealDbIntegrationTest {
         }
     }
 
+    @Test
+    void outboxHardening1062InTxLeaseFencingUtf8mb4ReleaseLeasesMultiTopicAndGracefulStop() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String topic = "p0.harden." + suffix;
+
+        // 1. appendIfAbsent hitting 1062 inside outer withTransaction must NOT abort the outer transaction.
+        boolean firstInserted = await(constrainedPool.withTransaction(conn -> outbox.appendIfAbsent(conn,
+                OutboxPublishRequest.immediate(topic, "dup-key", new JsonObject().put("v", 1), "trace-1"))));
+        assertTrue(firstInserted);
+        String bizKeyAfterDup = "after-dup-" + suffix;
+        Boolean txCommitted = await(constrainedPool.withTransaction(conn -> outbox.appendIfAbsent(conn,
+                        OutboxPublishRequest.immediate(topic, "dup-key", new JsonObject().put("v", 2), "trace-2"))
+                .compose(inserted -> {
+                    assertFalse(inserted);
+                    return outbox.append(conn, OutboxPublishRequest.immediate(
+                            topic, bizKeyAfterDup, new JsonObject().put("afterDup", true), "trace-3"));
+                })
+                .map(id -> id > 0)));
+        assertTrue(txCommitted);
+        assertEquals(1L, countWhere("sys_outbox_event", "topic = ? AND biz_key = ?", topic, bizKeyAfterDup));
+
+        // 2. Lease fencing: after expiry & takeover by ownerB, stale ownerA markDone/markFailed return false.
+        String fenceTopic = "p0.fence." + suffix;
+        long fenceId = await(constrainedPool.withTransaction(conn -> outbox.append(conn,
+                OutboxPublishRequest.immediate(fenceTopic, "fence-1", new JsonObject().put("f", 1), "trace-f"))));
+        List<OutboxEvent> claimedA = await(outbox.claimBatch(List.of(fenceTopic), 5, "owner-A", Duration.ofSeconds(30)));
+        assertEquals(1, claimedA.size());
+        assertEquals(fenceId, claimedA.getFirst().id());
+
+        // Expire owner-A lease and let owner-B take over.
+        await(constrainedPool.preparedQuery(
+                "UPDATE sys_outbox_event SET locked_until = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE id = ?")
+                .execute(Tuple.of(fenceId)));
+        List<OutboxEvent> claimedB = await(outbox.claimBatch(List.of(fenceTopic), 5, "owner-B", Duration.ofSeconds(60)));
+        assertEquals(1, claimedB.size());
+        assertEquals(fenceId, claimedB.getFirst().id());
+
+        boolean staleDone = await(outbox.markDone(fenceId, "owner-A"));
+        assertFalse(staleDone);
+        boolean staleFail = await(outbox.markFailed(fenceId, "owner-A", "stale failure", Duration.ofSeconds(5), false));
+        assertFalse(staleFail);
+        assertEquals("PENDING", statusOf(fenceId));
+
+        // 3. 4-byte Emoji error exceeding 512 chars persists cleanly to utf8mb4 without error.
+        String emojiError = "e".repeat(511) + "\uD83D\uDE80" + "\uD840\uDC00" + "overflow";
+        boolean emojiMarked = await(outbox.markFailed(fenceId, "owner-B", emojiError, Duration.ofSeconds(1), false));
+        assertTrue(emojiMarked);
+        Row failedRow = await(constrainedPool.preparedQuery(
+                "SELECT last_error, retry_count FROM sys_outbox_event WHERE id = ?")
+                .execute(Tuple.of(fenceId))).iterator().next();
+        String storedError = failedRow.getString("last_error");
+        assertEquals(512, storedError.codePointCount(0, storedError.length()));
+        assertEquals("e".repeat(511) + "\uD83D\uDE80", storedError);
+        assertEquals(1, failedRow.getInteger("retry_count"));
+
+        // 4. releaseLeases only releases PENDING events owned by the caller.
+        String relTopic = "p0.rel." + suffix;
+        List<Long> relIds = new ArrayList<>();
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (int i = 0; i < 3; i++) {
+                int idx = i;
+                chain = chain.compose(v -> outbox.append(conn, OutboxPublishRequest.immediate(
+                                relTopic, "rel-" + idx, new JsonObject().put("i", idx)))
+                        .map(id -> {
+                            relIds.add(id);
+                            return null;
+                        }));
+            }
+            return chain;
+        }));
+        List<OutboxEvent> relBatch = await(outbox.claimBatch(List.of(relTopic), 10, "rel-owner-1", Duration.ofMinutes(5)));
+        assertEquals(3, relBatch.size());
+        // Mark relIds[0] DONE, reassign relIds[1] to rel-owner-2, leave relIds[2] leased by rel-owner-1.
+        boolean relDone = await(outbox.markDone(relIds.get(0), "rel-owner-1"));
+        assertTrue(relDone);
+        await(constrainedPool.preparedQuery("UPDATE sys_outbox_event SET lock_owner = ? WHERE id = ?")
+                .execute(Tuple.of("rel-owner-2", relIds.get(1))));
+        int releasedCount = await(outbox.releaseLeases(relIds, "rel-owner-1"));
+        assertEquals(1, releasedCount);
+        assertEquals("DONE", statusOf(relIds.get(0)));
+        List<OutboxEvent> reclaimed = await(outbox.claimBatch(List.of(relTopic), 10, "rel-owner-3", Duration.ofSeconds(30)));
+        assertEquals(List.of(relIds.get(2)), reclaimed.stream().map(OutboxEvent::id).toList());
+
+        // 5. Multi-topic (3 topics) concurrent claimBatch has zero duplicates and zero deadlocks.
+        List<String> multiTopics = List.of("p0.mt.a." + suffix, "p0.mt.b." + suffix, "p0.mt.c." + suffix);
+        Set<Long> multiInserted = new HashSet<>();
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (String mt : multiTopics) {
+                for (int i = 0; i < 6; i++) {
+                    int idx = i;
+                    chain = chain.compose(v -> outbox.append(conn, OutboxPublishRequest.immediate(
+                                    mt, "k-" + idx, new JsonObject().put("t", mt).put("i", idx)))
+                            .map(id -> {
+                                multiInserted.add(id);
+                                return null;
+                            }));
+                }
+            }
+            return chain;
+        }));
+        Promise<Void> mtGate = Promise.promise();
+        List<Future<List<OutboxEvent>>> mtWorkers = new ArrayList<>();
+        for (int w = 0; w < 6; w++) {
+            String owner = "mt-worker-" + w;
+            mtWorkers.add(mtGate.future().compose(ignored ->
+                    outbox.claimBatch(multiTopics, 3, owner, Duration.ofSeconds(30))));
+        }
+        mtGate.complete();
+        await(Future.all(mtWorkers));
+        Set<Long> mtClaimed = new HashSet<>();
+        int mtTotal = 0;
+        for (Future<List<OutboxEvent>> wf : mtWorkers) {
+            for (OutboxEvent e : wf.result()) {
+                mtTotal++;
+                assertTrue(mtClaimed.add(e.id()), "Duplicate multi-topic event claimed: " + e.id());
+            }
+        }
+        assertEquals(18, mtTotal);
+        assertEquals(multiInserted, mtClaimed);
+
+        // 6. Graceful shutdown mid-batch releases unexecuted leases for immediate takeover by another owner.
+        String stopTopic = "p0.stop." + suffix;
+        List<Long> stopIds = new ArrayList<>();
+        await(constrainedPool.withTransaction(conn -> {
+            Future<Void> chain = Future.succeededFuture();
+            for (int i = 0; i < 3; i++) {
+                int idx = i;
+                chain = chain.compose(v -> outbox.append(conn, OutboxPublishRequest.immediate(
+                                stopTopic, "stop-" + idx, new JsonObject().put("i", idx)))
+                        .map(id -> {
+                            stopIds.add(id);
+                            return null;
+                        }));
+            }
+            return chain;
+        }));
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        Promise<Void> firstFinish = Promise.promise();
+        AtomicInteger handledCount = new AtomicInteger(0);
+        OutboxHandler slowFirstHandler = event -> {
+            if (handledCount.incrementAndGet() == 1) {
+                firstStarted.countDown();
+                return firstFinish.future();
+            }
+            return Future.succeededFuture();
+        };
+        OutboxDispatcher stoppingDispatcher = new OutboxDispatcher(
+                env.vertx, outbox, Map.of(stopTopic, slowFirstHandler),
+                20L, 10, Duration.ofMinutes(5), Duration.ofSeconds(10));
+        stoppingDispatcher.start();
+        assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
+        Future<Void> stopFuture = stoppingDispatcher.stop();
+        firstFinish.complete();
+        await(stopFuture);
+        assertEquals(1, handledCount.get());
+
+        // The remaining 2 events must be immediately claimable by another owner without waiting for the 5-minute lease.
+        List<OutboxEvent> takeover = await(outbox.claimBatch(List.of(stopTopic), 10, "takeover-owner", Duration.ofSeconds(30)));
+        assertEquals(2, takeover.size());
+        for (OutboxEvent event : takeover) {
+            boolean marked = await(outbox.markDone(event.id(), "takeover-owner"));
+            assertTrue(marked);
+        }
+        for (Long id : stopIds) {
+            assertEquals("DONE", statusOf(id));
+        }
+    }
+
     private Future<List<Long>> drainTopic(String topic, String lockOwner, int batchSize) {
         var collected = new ArrayList<Long>();
         return drainTopicStep(topic, lockOwner, batchSize, collected);

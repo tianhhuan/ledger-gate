@@ -114,6 +114,25 @@ final class ExtensionAssemblyApiTest {
         OutboxPublishRequest immediate = OutboxPublishRequest.immediate(
                 "mall.order.paid", "order:1002", new JsonObject().put("paid", true));
         assertEquals(OutboxPublishRequest.DEFAULT_MAX_RETRIES, immediate.maxRetries());
+        assertNull(immediate.availableAt());
         assertNull(immediate.traceId());
+
+        // Non-ASCII and control characters must be rejected for ASCII columns.
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.订单.paid", "order:1003", new JsonObject()));
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.order.paid", "订单:1003", new JsonObject()));
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.order.paid", "order:1003", new JsonObject(), "trace-中文"));
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.order.paid\n", "order:1003", new JsonObject()));
+
+        // maxRetries must be >= 1.
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.order.paid", "order:1004", new JsonObject(), 0, null));
+        assertThrows(IllegalArgumentException.class, () -> OutboxPublishRequest.immediate(
+                "mall.order.paid", "order:1004", new JsonObject(), -1, null));
+        assertEquals(1, OutboxPublishRequest.immediate(
+                "mall.order.paid", "order:1004", new JsonObject(), 1, null).maxRetries());
     }
 }
