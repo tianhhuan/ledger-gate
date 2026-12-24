@@ -31,7 +31,13 @@ public record AppConfig(Http http, Database database, Security security, int eve
         }
     }
     public record Security(String redisUri, String redisPrefix, String jwtSecret, boolean singleSession,
-                           int workers, int workerQueue, int bcryptCost) {}
+                           int workers, int workerQueue, int bcryptCost,
+                           int redisPoolSize, int redisPoolMaxWaiting) {
+        public Security(String redisUri, String redisPrefix, String jwtSecret, boolean singleSession,
+                        int workers, int workerQueue, int bcryptCost) {
+            this(redisUri, redisPrefix, jwtSecret, singleSession, workers, workerQueue, bcryptCost, 6, 24);
+        }
+    }
 
     public static AppConfig load() throws IOException {
         var values = new HashMap<String, String>();
@@ -84,7 +90,9 @@ public record AppConfig(Http http, Database database, Security security, int eve
                         values.getOrDefault("MYSQL_SSL_MODE", "PREFERRED")),
                 new Security(redis, prefix, jwt, Boolean.parseBoolean(single),
                         number(values, "AUTH_WORKERS", 4, 1, 32), number(values, "AUTH_WORKER_QUEUE", 32, 1, 512),
-                        number(values, "AUTH_BCRYPT_COST", 12, 4, 15)),
+                        number(values, "AUTH_BCRYPT_COST", 12, 4, 15),
+                        number(values, "REDIS_POOL_SIZE", 6, 1, Integer.MAX_VALUE),
+                        number(values, "REDIS_POOL_MAX_WAITING", 24, 0, Integer.MAX_VALUE)),
                 number(values, "EVENT_CAPACITY", 1024, 1, 20000), extensionFlags,
                 values.entrySet().stream().filter(entry -> (entry.getKey().matches("APP_[A-Z0-9_]+_EXTENSION_[A-Z0-9_]+")
                         && !entry.getKey().endsWith("_ENABLED"))

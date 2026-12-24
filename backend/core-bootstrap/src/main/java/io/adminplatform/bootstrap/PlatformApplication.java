@@ -40,6 +40,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.redis.client.Redis;
+import io.vertx.redis.client.RedisOptions;
 import io.vertx.sqlclient.Pool;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -96,7 +97,10 @@ public final class PlatformApplication {
         extensionContext.registerService(Vertx.class, vertx);
         extensionContext.registerService(Pool.class, pool);
         extensionContext.registerService(OutboxRepository.class, outboxRepository);
-        var redis = Redis.createClient(vertx, config.security().redisUri());
+        var redisOptions = new RedisOptions().setConnectionString(config.security().redisUri())
+                .setMaxPoolSize(config.security().redisPoolSize())
+                .setMaxPoolWaiting(config.security().redisPoolMaxWaiting());
+        var redis = Redis.createClient(vertx, redisOptions);
         extensionContext.registerService(Redis.class, redis);
         var store = new RedisStore(redis, config.security().redisPrefix());
         var workers = new CryptoWorkers(config.security().workers(), config.security().workerQueue(), config.security().bcryptCost());
