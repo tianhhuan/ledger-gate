@@ -13,6 +13,7 @@
   <artifactId>core-security</artifactId>
   <dependencies>
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-api</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>io.adminplatform</groupId><artifactId>core-infra</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.adminplatform</groupId><artifactId>core-runtime</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.vertx</groupId><artifactId>vertx-redis-client</artifactId></dependency>
     <dependency><groupId>io.vertx</groupId><artifactId>vertx-auth-jwt</artifactId></dependency>

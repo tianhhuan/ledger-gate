@@ -39,7 +39,7 @@ final class RedisDistributedLockTest {
         await(lease.release()); // second release must be a no-op
         assertEquals(2, sent.size());
         assertTrue("SET".equalsIgnoreCase(sent.get(0)));
-        assertTrue("EVAL".equalsIgnoreCase(sent.get(1)));
+        assertTrue("EVALSHA".equalsIgnoreCase(sent.get(1)));
     }
 
     @Test

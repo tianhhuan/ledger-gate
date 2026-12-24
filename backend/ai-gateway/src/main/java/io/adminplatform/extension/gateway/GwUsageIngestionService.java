@@ -1,19 +1,16 @@
 package io.adminplatform.extension.gateway;
 
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.eventbus.MessageConsumer;
 import io.vertx.core.json.JsonObject;
-import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
-import io.vertx.redis.client.Request;
 import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.Tuple;
-import java.io.IOException;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -49,13 +46,11 @@ final class GwUsageIngestionService {
     private final Vertx vertx;
     private final Context ingestionContext;
     private final Pool pool;
-    private final Redis redis;
-    private final String prefix;
+    private final RedisScriptExecutor scripts;
     private final GwLedgerBridge bridge;
     private final int batchSize;
     private final long flushIntervalMs;
     private final int maxQueueSize;
-    private final String script;
     private final ArrayDeque<UsageRecordEvent> queue = new ArrayDeque<>();
     private final ArrayDeque<UsageRecordEvent> redisQueue = new ArrayDeque<>();
     private final Set<Future<?>> inFlight = ConcurrentHashMap.newKeySet();
@@ -73,21 +68,19 @@ final class GwUsageIngestionService {
 
     GwUsageIngestionService(Vertx vertx, Pool pool, Redis redis, String prefix, GwLedgerBridge bridge,
                             int batchSize, long flushIntervalMs, int maxQueueSize) {
+        this(vertx, pool, new RedisScriptExecutor(redis, prefix), bridge, batchSize, flushIntervalMs, maxQueueSize);
+    }
+
+    GwUsageIngestionService(Vertx vertx, Pool pool, RedisScriptExecutor scripts, GwLedgerBridge bridge,
+                            int batchSize, long flushIntervalMs, int maxQueueSize) {
         this.vertx = vertx;
         this.ingestionContext = vertx.getOrCreateContext();
         this.pool = pool;
-        this.redis = redis;
-        this.prefix = prefix == null ? "" : prefix;
+        this.scripts = scripts;
         this.bridge = bridge;
         this.batchSize = Math.max(1, batchSize);
         this.flushIntervalMs = Math.max(10, flushIntervalMs);
         this.maxQueueSize = Math.max(this.batchSize, maxQueueSize);
-        try (var source = GwUsageIngestionService.class.getResourceAsStream("/gw-usage-record.lua")) {
-            if (source == null) throw new IllegalStateException("Missing gateway usage record script");
-            this.script = new String(source.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException failure) {
-            throw new IllegalStateException("Could not load gateway usage record script", failure);
-        }
     }
 
     Future<Void> start() {
@@ -170,13 +163,13 @@ final class GwUsageIngestionService {
         long tpmTokens = Math.max(0L, event.inputTokens()) + Math.max(0L, event.outputTokens())
                 + Math.max(0L, event.reasoningTokens()) + Math.max(0L, event.cacheReadTokens())
                 + Math.max(0L, event.cacheWriteTokens());
-        return redis.send(Request.cmd(Command.EVAL).arg(script).arg(4)
-                .arg(prefix + "gw:spend:key:" + event.virtualKeyId() + ":" + month)
-                .arg(prefix + "gw:spend:key:" + event.virtualKeyId() + ":total")
-                .arg(prefix + "gw:spend:dept:" + event.deptId() + ":" + month)
-                .arg(prefix + "gw:rl:tpm:" + event.virtualKeyId() + ":" + epochMinute)
-                .arg(billed.toString())
-                .arg(Long.toString(tpmTokens))).mapEmpty();
+        return scripts.eval(GwScripts.USAGE_RECORD, List.of(
+                        "gw:spend:key:" + event.virtualKeyId() + ":" + month,
+                        "gw:spend:key:" + event.virtualKeyId() + ":total",
+                        "gw:spend:dept:" + event.deptId() + ":" + month,
+                        "gw:rl:tpm:" + event.virtualKeyId() + ":" + epochMinute),
+                billed.toString(),
+                Long.toString(tpmTokens)).mapEmpty();
     }
 
     Future<Void> flushAll() {

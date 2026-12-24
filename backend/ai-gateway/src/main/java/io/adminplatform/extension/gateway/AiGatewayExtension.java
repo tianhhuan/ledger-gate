@@ -6,6 +6,7 @@ import io.adminplatform.api.ModuleDescriptor;
 import io.adminplatform.api.SseTicketService;
 import io.adminplatform.api.TokenAuthenticator;
 import io.adminplatform.api.UserLifecycle;
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.ledger.core.LedgerFacade;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
@@ -76,17 +77,18 @@ public final class AiGatewayExtension implements AdminExtension {
         var crypto = new GwCryptoService(context.setting("APP_AI_GATEWAY_EXTENSION_MASTER_KEY").orElse(null));
         var clientIps = new GwClientIpResolver(context.setting(GwClientIpResolver.SETTING).orElse(""));
         String redisPrefix = context.setting("REDIS_KEY_PREFIX").orElse("");
+        var scripts = new RedisScriptExecutor(redis, redisPrefix);
         epochs = new GwEpochService(vertx, redis, redisPrefix);
         web = WebClient.create(vertx);
         var bridge = new GwLedgerBridge(ledger);
         rehydrator = new GwSpendCacheRehydrator(pool, redis, redisPrefix, bridge);
         var analytics = new GwAnalytics(pool);
         trafficStream = new GwTrafficStream(vertx, pool, context.getService(SseTicketService.class).orElse(null));
-        var concurrency = new GwConcurrencyLimiter(redis, redisPrefix,
+        var concurrency = new GwConcurrencyLimiter(scripts,
                 setting(context, "CONCURRENCY_LEASE_MS", 600_000), metrics);
         String token = context.setting("APP_AI_GATEWAY_EXTENSION_METRICS_TOKEN").orElse("");
         metricsToken = token.isBlank() ? new byte[0] : token.getBytes(StandardCharsets.UTF_8);
-        var limits = new GwRateLimitAndBudgetService(redis, redisPrefix, rehydrator::ensureForPreflight);
+        var limits = new GwRateLimitAndBudgetService(scripts, rehydrator::ensureForPreflight);
         var breaker = new GwCircuitBreaker(Math.toIntExact(setting(context, "CIRCUIT_FAILURE_THRESHOLD", 3)),
                 setting(context, "CIRCUIT_COOLDOWN_MS", 30_000));
         upstream = vertx.createHttpClient();
@@ -110,7 +112,7 @@ public final class AiGatewayExtension implements AdminExtension {
         });
         var providers = new GwProviders(pool, web, crypto, epochs, cooldowns);
         var catalog = new GwCatalog(pool, snapshots::snapshot, cooldowns, breaker);
-        var approvals = new GwApprovals(pool, redis, redisPrefix, epochs, bridge);
+        var approvals = new GwApprovals(pool, redis, scripts, epochs, bridge);
         var projects = new GwProjects(pool, epochs);
         var billing = new GwBilling(pool, bridge);
         long reconcileIntervalMs = nonNegativeLong(context, "RECONCILE_INTERVAL_MS", 3_600_000L);
@@ -119,9 +121,9 @@ public final class AiGatewayExtension implements AdminExtension {
         long webhookTimeoutMs = setting(context, "WEBHOOK_TIMEOUT_MS", 5_000L);
         var webhookSender = new GwWebhookSender(vertx, web, webhookAllowPrivate, webhookTimeoutMs);
         var alertEvaluator = new GwAlertEvaluator(pool, bridge, rehydrator, snapshots::snapshot, cooldowns);
-        alertService = new GwAlertService(vertx, pool, redis, redisPrefix, crypto, webhookSender,
+        alertService = new GwAlertService(vertx, pool, redis, scripts, crypto, webhookSender,
                 alertEvaluator, alertEvalIntervalMs);
-        reconcileService = new GwReconcileService(vertx, pool, redis, redisPrefix, ledger,
+        reconcileService = new GwReconcileService(vertx, pool, redis, scripts, ledger,
                 alertService, reconcileIntervalMs);
         handlers = handlers(providers, new GwProviderKeys(pool, providers, crypto, epochs, cooldowns, vertx), new GwRoutes(pool, epochs),
                 new GwKeys(pool, epochs, rehydrator), new GwBudgets(pool, epochs, bridge),
@@ -133,7 +135,7 @@ public final class AiGatewayExtension implements AdminExtension {
         dataPlane = new GwDataPlane(snapshots::snapshot, limits, engine, mediaService, clientIps, concurrency, metrics,
                 setting(context, "MAX_BODY_BYTES", 16 * 1024 * 1024),
                 setting(context, "MAX_AUDIO_BODY_BYTES", 25L * 1024 * 1024));
-        ingestion = new GwUsageIngestionService(vertx, pool, redis, redisPrefix, bridge,
+        ingestion = new GwUsageIngestionService(vertx, pool, scripts, bridge,
                 Math.toIntExact(setting(context, "INGESTION_BATCH_SIZE", 200)),
                 setting(context, "INGESTION_FLUSH_INTERVAL_MS", 1_000),
                 Math.toIntExact(setting(context, "INGESTION_QUEUE_CAPACITY", 10_000)));

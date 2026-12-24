@@ -4,6 +4,7 @@ import io.vertx.core.Future;
 import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
 import io.vertx.redis.client.Request;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,13 +14,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Redis distributed lock backed by SET NX PX and atomic Lua token verification on unlock.
  */
 public final class RedisDistributedLock {
-    private static final String UNLOCK_LUA =
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+    private static final RedisScript UNLOCK_SCRIPT = RedisScript.of("infra-unlock",
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end");
 
     private final Redis redis;
+    private final RedisScriptExecutor scripts;
 
     public RedisDistributedLock(Redis redis) {
+        this(redis, new RedisScriptExecutor(Objects.requireNonNull(redis, "redis"), ""));
+    }
+
+    public RedisDistributedLock(Redis redis, RedisScriptExecutor scripts) {
         this.redis = Objects.requireNonNull(redis, "redis");
+        this.scripts = Objects.requireNonNull(scripts, "scripts");
     }
 
     /**
@@ -33,7 +40,8 @@ public final class RedisDistributedLock {
             throw new IllegalArgumentException("Lock TTL must be positive");
         }
         String token = UUID.randomUUID().toString();
-        return redis.send(Request.cmd(Command.SET).arg(key).arg(token).arg("NX").arg("PX").arg(Long.toString(ttlMs)))
+        String fullKey = scripts.key(key);
+        return redis.send(Request.cmd(Command.SET).arg(fullKey).arg(token).arg("NX").arg("PX").arg(Long.toString(ttlMs)))
                 .map(response -> response == null ? Optional.empty() : Optional.of(new LockLease(key, token)));
     }
 
@@ -65,7 +73,7 @@ public final class RedisDistributedLock {
             if (!released.compareAndSet(false, true)) {
                 return Future.succeededFuture();
             }
-            return redis.send(Request.cmd(Command.EVAL).arg(UNLOCK_LUA).arg(1).arg(key).arg(token))
+            return scripts.eval(UNLOCK_SCRIPT, List.of(key), token)
                     .<Void>mapEmpty();
         }
     }

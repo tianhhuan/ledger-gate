@@ -4,6 +4,7 @@ import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.DataScope;
 import io.adminplatform.api.PageQuery;
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -31,23 +32,25 @@ import static io.adminplatform.extension.gateway.GwHttpSupport.*;
 final class GwApprovals {
     private static final String REVIEW_PERMISSION = "gw:approval:review";
     private static final String LOCK_TTL_MS = "15000";
-    private static final String UNLOCK_LUA =
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
     private static final char[] CODE_ALPHABET = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ".toCharArray();
     private static final DateTimeFormatter REQ_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final Pool pool;
     private final Redis redis;
-    private final String redisPrefix;
+    private final RedisScriptExecutor scripts;
     private final GwEpochService epochs;
     private final GwLedgerBridge ledger;
     private final VirtualKeyCodec codec = new VirtualKeyCodec();
     private final SecureRandom random = new SecureRandom();
 
     GwApprovals(Pool pool, Redis redis, String redisPrefix, GwEpochService epochs, GwLedgerBridge ledger) {
+        this(pool, redis, new RedisScriptExecutor(redis, redisPrefix), epochs, ledger);
+    }
+
+    GwApprovals(Pool pool, Redis redis, RedisScriptExecutor scripts, GwEpochService epochs, GwLedgerBridge ledger) {
         this.pool = pool;
         this.redis = redis;
-        this.redisPrefix = redisPrefix == null ? "" : redisPrefix;
+        this.scripts = scripts;
         this.epochs = epochs;
         this.ledger = ledger;
     }
@@ -555,9 +558,9 @@ final class GwApprovals {
     }
 
     private Future<JsonObject> withApprovalLock(long approvalId, java.util.function.Supplier<Future<JsonObject>> action) {
-        String lockKey = redisPrefix + "gw:lock:approval:" + approvalId;
+        String lockKey = "gw:lock:approval:" + approvalId;
         String token = UUID.randomUUID().toString();
-        return redis.send(Request.cmd(Command.SET).arg(lockKey).arg(token).arg("NX").arg("PX").arg(LOCK_TTL_MS))
+        return redis.send(Request.cmd(Command.SET).arg(scripts.key(lockKey)).arg(token).arg("NX").arg("PX").arg(LOCK_TTL_MS))
                 .compose(acquired -> {
                     if (acquired == null) {
                         return Future.failedFuture(ApiException.conflict("Approval request is currently being processed"));
@@ -576,7 +579,7 @@ final class GwApprovals {
     }
 
     private Future<Void> releaseLock(String lockKey, String token) {
-        return redis.send(Request.cmd(Command.EVAL).arg(UNLOCK_LUA).arg(1).arg(lockKey).arg(token))
+        return scripts.eval(GwScripts.UNLOCK, List.of(lockKey), token)
                 .<Void>mapEmpty()
                 .recover(ignored -> Future.succeededFuture());
     }
