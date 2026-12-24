@@ -32,6 +32,14 @@ record GwConfigSnapshot(YearMonth month, Map<String, Route> routes, Map<Long, Li
         this(month, routes, targets, keys, policies, budgetLimits, Map.of(), Map.of());
     }
     enum Protocol { OPENAI, ANTHROPIC, GEMINI }
+    enum Vendor {
+        STANDARD, OPENROUTER;
+
+        static Vendor from(String raw) {
+            if (raw == null || raw.isBlank()) return STANDARD;
+            return "OPENROUTER".equalsIgnoreCase(raw.trim()) ? OPENROUTER : STANDARD;
+        }
+    }
     enum RouteType { CHAT, EMBEDDING, IMAGE, VIDEO, AUDIO_STT, AUDIO_TTS }
 
     enum RoutingStrategy { PRIORITY_WEIGHT, LEAST_LATENCY, CACHE_AFFINITY }
@@ -42,11 +50,22 @@ record GwConfigSnapshot(YearMonth month, Map<String, Route> routes, Map<Long, Li
 
     record Provider(long id, Protocol protocol, String baseUrl, String apiKey, Map<String, String> headers,
                     boolean injectStreamUsage, boolean chargeOnSafetyBlock, int timeoutMs,
-                    boolean supportsResponsesApi, List<ProviderKey> keys) {
+                    boolean supportsResponsesApi, List<ProviderKey> keys, Vendor vendor) {
+        Provider {
+            vendor = vendor == null ? Vendor.STANDARD : vendor;
+        }
+
+        Provider(long id, Protocol protocol, String baseUrl, String apiKey, Map<String, String> headers,
+                 boolean injectStreamUsage, boolean chargeOnSafetyBlock, int timeoutMs,
+                 boolean supportsResponsesApi, List<ProviderKey> keys) {
+            this(id, protocol, baseUrl, apiKey, headers, injectStreamUsage, chargeOnSafetyBlock, timeoutMs,
+                    supportsResponsesApi, keys, Vendor.STANDARD);
+        }
+
         Provider(long id, Protocol protocol, String baseUrl, String apiKey, Map<String, String> headers,
                  boolean injectStreamUsage, boolean chargeOnSafetyBlock, int timeoutMs) {
             this(id, protocol, baseUrl, apiKey, headers, injectStreamUsage, chargeOnSafetyBlock, timeoutMs,
-                    true, List.of(new ProviderKey(-id, "Default", apiKey, 10, 100)));
+                    true, List.of(new ProviderKey(-id, "Default", apiKey, 10, 100)), Vendor.STANDARD);
         }
 
         @Override public String toString() { return "Provider[id=" + id + ", protocol=" + protocol + "]"; }
@@ -64,7 +83,12 @@ record GwConfigSnapshot(YearMonth month, Map<String, Route> routes, Map<Long, Li
     }
 
     record Target(long id, Provider provider, String model, int priority, int weight,
-                  GwPricingCalculator.Price upstreamPrice) {}
+                  GwPricingCalculator.Price upstreamPrice, JsonObject upstreamParams) {
+        Target(long id, Provider provider, String model, int priority, int weight,
+               GwPricingCalculator.Price upstreamPrice) {
+            this(id, provider, model, priority, weight, upstreamPrice, null);
+        }
+    }
 
     record Project(long id, String projectCode, long deptId, String status, Integer maxConcurrentRequests) {
         Project(long id, String projectCode, long deptId, String status) {

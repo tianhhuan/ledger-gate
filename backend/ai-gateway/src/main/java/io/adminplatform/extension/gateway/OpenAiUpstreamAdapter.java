@@ -95,6 +95,7 @@ final class OpenAiUpstreamAdapter implements GwUpstreamAdapter {
                                 .put("schema", request.responseFormat().jsonSchema() == null ? new JsonObject() : request.responseFormat().jsonSchema()));
             });
         }
+        GwUpstreamParams.apply(payload, target);
         return payload;
     }
 
@@ -178,6 +179,7 @@ final class OpenAiUpstreamAdapter implements GwUpstreamAdapter {
         else payload.put("input", new JsonArray(request.inputs()));
         if (request.dimensions() != null) payload.put("dimensions", request.dimensions());
         if (request.encodingFormat() != null) payload.put("encoding_format", request.encodingFormat());
+        GwUpstreamParams.apply(payload, target);
         return payload;
     }
 
@@ -204,6 +206,7 @@ final class OpenAiUpstreamAdapter implements GwUpstreamAdapter {
         if (request.size() != null) payload.put("size", request.size());
         if (request.quality() != null) payload.put("quality", request.quality());
         if (request.responseFormat() != null) payload.put("response_format", request.responseFormat());
+        GwUpstreamParams.apply(payload, target);
         return payload;
     }
 

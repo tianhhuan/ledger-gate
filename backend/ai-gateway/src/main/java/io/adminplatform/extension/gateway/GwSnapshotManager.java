@@ -200,7 +200,8 @@ final class GwSnapshotManager {
                     row.getString("base_url").replaceFirst("/+$", ""),
                     legacyKey, Map.copyOf(headers),
                     row.getBoolean("inject_stream_usage"), Boolean.TRUE.equals(row.getBoolean("charge_on_safety_block")),
-                    row.getInteger("timeout_ms"), row.getBoolean("supports_responses_api"), keys));
+                    row.getInteger("timeout_ms"), row.getBoolean("supports_responses_api"), keys,
+                    Vendor.from(row.getString("vendor"))));
         }
         var routes = new HashMap<String, Route>();
         var byId = new HashMap<Long, Route>();
@@ -225,7 +226,8 @@ final class GwSnapshotManager {
             if (route == null || provider == null) continue;
             targets.computeIfAbsent(route.id(), id -> new ArrayList<>()).add(new Target(row.getLong("id"), provider,
                     row.getString("upstream_model"), row.getInteger("priority"), row.getInteger("weight"),
-                    route.price().override(row.getJsonObject("upstream_pricing_override_json"))));
+                    route.price().override(row.getJsonObject("upstream_pricing_override_json")),
+                    row.getJsonObject("upstream_params_json")));
         }
         targets.replaceAll((id, list) -> List.copyOf(list));
         var keys = new HashMap<String, Key>();

@@ -70,11 +70,14 @@ final class GwFastPath {
                 var payload = exchange.body.copy();
                 if (!gemini) payload.put("model", target.model());
                 if (provider.protocol() == Protocol.OPENAI && exchange.type == RouteType.CHAT
-                        && !exchange.isResponsesApi() && exchange.streaming && provider.injectStreamUsage()) {
-                    Object options = payload.getValue("stream_options");
-                    if (options == null) payload.put("stream_options", new JsonObject().put("include_usage", true));
-                    else if (options instanceof JsonObject streamOptions && !streamOptions.containsKey("include_usage")) {
-                        streamOptions.put("include_usage", true);
+                        && !exchange.isResponsesApi()) {
+                    GwUpstreamParams.apply(payload, target);
+                    if (exchange.streaming && provider.injectStreamUsage()) {
+                        Object options = payload.getValue("stream_options");
+                        if (options == null) payload.put("stream_options", new JsonObject().put("include_usage", true));
+                        else if (options instanceof JsonObject streamOptions && !streamOptions.containsKey("include_usage")) {
+                            streamOptions.put("include_usage", true);
+                        }
                     }
                 }
                 body = payload.toBuffer();

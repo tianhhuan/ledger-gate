@@ -62,12 +62,12 @@ final class GwProviders {
         if (plaintext.isBlank()) throw ApiException.invalid("apiKey", "Credential is required");
         var key = crypto.encrypt(plaintext);
         return pool.withTransaction(conn -> sql(conn, """
-                INSERT INTO gw_provider (name,protocol,base_url,default_headers_json,inject_stream_usage,
+                INSERT INTO gw_provider (name,protocol,vendor,base_url,default_headers_json,inject_stream_usage,
                     charge_on_safety_block,timeout_ms,enabled,supports_responses_api,api_key_ciphertext,api_key_iv,api_key_key_version,
                     api_key_masked,created_by,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'********',?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-                """, body.getString("name"), body.getString("protocol"), body.getString("baseUrl"),
-                body.getJsonObject("defaultHeaders"), body.getBoolean("injectStreamUsage"),
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'********',?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+                """, body.getString("name"), body.getString("protocol"), body.getString("vendor", "STANDARD"),
+                body.getString("baseUrl"), body.getJsonObject("defaultHeaders"), body.getBoolean("injectStreamUsage"),
                 body.getBoolean("chargeOnSafetyBlock"), body.getInteger("timeoutMs"), body.getBoolean("enabled"),
                 body.getBoolean("supportsResponsesApi", true), key.ciphertext(), key.iv(), key.keyVersion(),
                 id(actor(ctx).id(), "createdBy"))
@@ -95,10 +95,12 @@ final class GwProviders {
             return incompatible.compose(reference -> {
                 if (reference != null) throw ApiException.conflict("Provider is used by a non-CHAT route");
                 return sql(conn, """
-                        UPDATE gw_provider SET name=?,protocol=?,base_url=?,default_headers_json=?,inject_stream_usage=?,
+                        UPDATE gw_provider SET name=?,protocol=?,vendor=?,base_url=?,default_headers_json=?,inject_stream_usage=?,
                             charge_on_safety_block=?,timeout_ms=?,enabled=?,supports_responses_api=?,api_key_ciphertext=?,api_key_iv=?,
                             api_key_key_version=?,api_key_masked=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?
-                        """, body.getString("name"), body.getString("protocol"), body.getString("baseUrl"),
+                        """, body.getString("name"), body.getString("protocol"),
+                        body.getString("vendor", current.getString("vendor") == null ? "STANDARD" : current.getString("vendor")),
+                        body.getString("baseUrl"),
                         body.getJsonObject("defaultHeaders"), body.getBoolean("injectStreamUsage"),
                         body.getBoolean("chargeOnSafetyBlock"), body.getInteger("timeoutMs"), body.getBoolean("enabled"),
                         body.getBoolean("supportsResponsesApi", current.getBoolean("supports_responses_api")),
@@ -326,6 +328,9 @@ final class GwProviders {
     }
 
     private static void validate(JsonObject body) {
+        String vendor = body.getString("vendor");
+        if (vendor != null && !vendor.equals("STANDARD") && !vendor.equals("OPENROUTER"))
+            throw ApiException.invalid("vendor", "Vendor must be STANDARD or OPENROUTER");
         baseUrl(body.getString("baseUrl"));
         validateHeaders(body.getJsonObject("defaultHeaders"));
         validateCredential(body.getString("apiKey"));
@@ -365,6 +370,7 @@ final class GwProviders {
         boolean hasKey = !row.getString("api_key_ciphertext").isEmpty();
         return timestamps(row, new JsonObject().put("id", Long.toString(row.getLong("id")))
                 .put("name", row.getString("name")).put("protocol", row.getString("protocol"))
+                .put("vendor", row.getString("vendor") == null ? "STANDARD" : row.getString("vendor"))
                 .put("supportsResponsesApi", row.getBoolean("supports_responses_api"))
                 .put("keyCount", row.getLong("key_count")).put("activeKeyCount", row.getLong("active_key_count"))
                 .put("baseUrl", row.getString("base_url")).put("injectStreamUsage", row.getBoolean("inject_stream_usage"))

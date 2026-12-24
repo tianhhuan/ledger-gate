@@ -205,6 +205,7 @@ final class GwRoutes {
                 validatePricing(pricing, pricingPath + "pricingConfigJson/");
                 validateTier(override.getJsonObject("tieredPricing"), pricingPath + "tieredPricing", token);
             }
+            validateUpstreamParams(target.getValue("upstreamParams"), path + "upstreamParams");
         }
         String marks = String.join(",", java.util.Collections.nCopies(providerIds.size(), "?"));
         return sql(conn, "SELECT id,protocol FROM gw_provider WHERE id IN (" + marks + ") ORDER BY id FOR SHARE",
@@ -254,22 +255,24 @@ final class GwRoutes {
                             override.remove("tieredPricing");
                         }
                         if (override != null && override.isEmpty()) override = null;
+                        JsonObject upstreamParams = target.getJsonObject("upstreamParams");
+                        if (upstreamParams != null && upstreamParams.isEmpty()) upstreamParams = null;
                         if (old == null) {
-                            insert.add(Tuple.of(routeId, providerId, model, weight, priority, override, enabled));
+                            insert.add(Tuple.of(routeId, providerId, model, weight, priority, override, upstreamParams, enabled));
                         } else {
-                            update.add(Tuple.of(weight, priority, override, enabled, old.getLong("id")));
+                            update.add(Tuple.of(weight, priority, override, upstreamParams, enabled, old.getLong("id")));
                         }
                     }
                     for (Row row : existing.values()) remove.add(Tuple.of(row.getLong("id")));
                     return batch(conn, "DELETE FROM gw_route_target WHERE id=?", remove)
                             .compose(ignored -> batch(conn, """
                                     UPDATE gw_route_target SET weight=?,priority=?,upstream_pricing_override_json=?,
-                                        enabled=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?
+                                        upstream_params_json=?,enabled=?,updated_at=UTC_TIMESTAMP(3) WHERE id=?
                                     """, update))
                             .compose(ignored -> batch(conn, """
                                     INSERT INTO gw_route_target (route_id,provider_id,upstream_model,weight,priority,
-                                        upstream_pricing_override_json,enabled,created_at,updated_at)
-                                    VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+                                        upstream_pricing_override_json,upstream_params_json,enabled,created_at,updated_at)
+                                    VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
                                     """, insert));
                 });
     }
@@ -299,7 +302,7 @@ final class GwRoutes {
             if (config != null) json.put("tieredPricing", config.getJsonObject("tieredPricing"));
         } else optionalObject(row, "pricing_config_json", json, "pricingConfigJson");
         return sql(conn, """
-                SELECT t.*,p.protocol FROM gw_route_target t JOIN gw_provider p ON p.id=t.provider_id
+                SELECT t.*,p.protocol,p.vendor FROM gw_route_target t JOIN gw_provider p ON p.id=t.provider_id
                 WHERE t.route_id=? ORDER BY t.priority,t.id
                 """, id).map(rows -> {
             var targets = new JsonArray();
@@ -307,12 +310,47 @@ final class GwRoutes {
                 var item = new JsonObject().put("providerId", Long.toString(target.getLong("provider_id")))
                         .put("upstreamModel", target.getString("upstream_model"))
                         .put("weight", target.getInteger("weight")).put("priority", target.getInteger("priority"))
-                        .put("enabled", target.getBoolean("enabled")).put("providerProtocol", target.getString("protocol"));
+                        .put("enabled", target.getBoolean("enabled")).put("providerProtocol", target.getString("protocol"))
+                        .put("providerVendor", target.getString("vendor") == null ? "STANDARD" : target.getString("vendor"));
                 var override = target.getJsonObject("upstream_pricing_override_json");
                 if (override != null && !override.isEmpty()) item.put("upstreamPricingOverride", override);
+                var upstreamParams = target.getJsonObject("upstream_params_json");
+                if (upstreamParams != null && !upstreamParams.isEmpty()) item.put("upstreamParams", upstreamParams);
                 targets.add(item);
             }
             return json.put("targets", targets);
         });
+    }
+
+    private static void validateUpstreamParams(Object raw, String path) {
+        if (raw == null) return;
+        if (!(raw instanceof JsonObject params)) throw ApiException.invalid(path, "Expected JSON object");
+        Object dropRaw = params.getValue("dropClientParams");
+        if (dropRaw != null) {
+            if (!(dropRaw instanceof JsonArray dropArr))
+                throw ApiException.invalid(path + "/dropClientParams", "Expected string array");
+            for (Object item : dropArr) {
+                if (!(item instanceof String s) || s.isBlank())
+                    throw ApiException.invalid(path + "/dropClientParams", "Expected non-blank strings");
+            }
+        }
+        Object orRaw = params.getValue("openrouter");
+        if (orRaw == null) return;
+        if (!(orRaw instanceof JsonObject or)) throw ApiException.invalid(path + "/openrouter", "Expected JSON object");
+        String mergePolicy = or.getString("mergePolicy");
+        if (mergePolicy != null && !mergePolicy.equals("OVERRIDE") && !mergePolicy.equals("DEFAULT_IF_ABSENT"))
+            throw ApiException.invalid(path + "/openrouter/mergePolicy", "Must be OVERRIDE or DEFAULT_IF_ABSENT");
+        Object providerRaw = or.getValue("provider");
+        if (providerRaw != null && !(providerRaw instanceof JsonObject))
+            throw ApiException.invalid(path + "/openrouter/provider", "Expected JSON object");
+        Object transformsRaw = or.getValue("transforms");
+        if (transformsRaw != null) {
+            if (!(transformsRaw instanceof JsonArray trArr))
+                throw ApiException.invalid(path + "/openrouter/transforms", "Expected string array");
+            for (Object item : trArr) {
+                if (!(item instanceof String s) || s.isBlank())
+                    throw ApiException.invalid(path + "/openrouter/transforms", "Expected non-blank strings");
+            }
+        }
     }
 }
