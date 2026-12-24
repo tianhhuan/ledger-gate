@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY backend/ backend/
 RUN --mount=type=cache,target=/var/cache/maven \
     mvn -B -ntp -Dmaven.repo.local=/var/cache/maven -f backend/pom.xml -pl core-app -am -DskipTests package \
     && cp backend/core-app/target/core-app-*-all.jar /src/app.jar
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN apk add --no-cache fontconfig font-dejavu \
     && addgroup -S -g 10001 platform \
     && adduser -S -D -H -u 10001 -G platform platform \

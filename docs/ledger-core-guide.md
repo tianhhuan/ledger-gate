@@ -5,7 +5,7 @@
 ## 三步移植
 
 1. **建表**。将 `db/migrations/V003__ledger_core.sql` 放入目标项目的 MySQL 8 迁移目录，按目标项目的版本规则命名。它创建 `ledger_asset`、`ledger_account`、`ledger_tx`、`ledger_entry`、`ledger_hold`。由业务初始化调用 `registerAsset` 注册资产，账户编码在账套内唯一。
-2. **接线**。拷贝 `backend/ledger-core` 为独立模块，配置 Java 21、Vert.x MySQL Client 5.1.2 与 Jackson Databind 3.1.4。脱离本仓库时，在目标父 POM 或该模块中显式管理依赖版本。向 `new LedgerFacade(pool)` 传入宿主的 Reactive MySQL `Pool`，随宿主关闭连接池。LedgerGate 的同进程扩展可在初始化阶段通过 `context.getService(LedgerFacade.class)` 取得同一实例。
+2. **接线**。拷贝 `backend/ledger-core` 为独立模块，配置 Java 25、Vert.x MySQL Client 5.1.2 与 Jackson Databind 3.1.4。脱离本仓库时，在目标父 POM 或该模块中显式管理依赖版本。向 `new LedgerFacade(pool)` 传入宿主的 Reactive MySQL `Pool`，随宿主关闭连接池。LedgerGate 的同进程扩展可在初始化阶段通过 `context.getService(LedgerFacade.class)` 取得同一实例。
 3. **接入业务**。先注册资产并建立科目，再通过 `posting().postTransaction(...)` 或 `holds().createHold(...)` 记账。异步等待 `Future` 完成后推进业务单据。宿主可按 60 秒周期调度 `holds().expireOverdueHolds(100)` 并在关闭时取消任务。启用 LedgerGate 的控制面时，先应用 V003、V004，再确认 `APP_LEDGER_EXTENSION_ENABLED=true`，仓库的单机与部署示例均已开启。可用 `APP_LEDGER_EXTENSION_HOLD_EXPIRY_MS` 调整释放周期。
 
 ```java

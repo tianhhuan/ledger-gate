@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与模块化计量网关，基于 Java 21 和 Vert.x 5。
+LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与模块化计量网关，基于 Java 25 和 Vert.x 5。
 
 - **可独立嵌入的账本内核。** `ledger-core` 的领域逻辑零框架依赖，可脱离 LedgerGate 应用独立嵌入。MySQL 适配层使用 Vert.x 和 Jackson。复式记账、预占和结算使用精确整数。
 - **零 ORM 的纯响应式技术栈。** 使用 Vert.x 处理 HTTP 和异步 MySQL、Redis 访问，结合参数化 SQL 和版本化迁移。
@@ -12,7 +12,7 @@ LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与�
 
 ## 单机快速启动
 
-安装 Java 21、Maven 3.9+、用于前端构建的 Node.js 20.19+ 或 22.12+、MySQL 8 服务端及命令行客户端、Redis 7+、OpenSSL 和 Apache `htpasswd`。运行 TypeScript 单测时使用 Node.js 22.18+ 或 24。在回环地址启动 MySQL 和 Redis。
+安装 Java 25、Maven 3.9+、用于前端构建的 Node.js 20.19+ 或 22.12+、MySQL 8 服务端及命令行客户端、Redis 7+、OpenSSL 和 Apache `htpasswd`。运行 TypeScript 单测时使用 Node.js 22.18+ 或 24。在回环地址启动 MySQL 和 Redis。
 
 1. 用本机 MySQL 管理员创建数据库和应用账号。执行 SQL 前，将 `CHANGE_ME_MYSQL_PASSWORD` 替换为自选密码，并在 `.env` 中使用相同密码。
 

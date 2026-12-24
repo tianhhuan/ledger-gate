@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-LedgerGate is a lightweight, fully reactive, programmable double-entry ledger kernel and modular metering gateway for the JVM, built on Java 21 and Vert.x 5.
+LedgerGate is a lightweight, fully reactive, programmable double-entry ledger kernel and modular metering gateway for the JVM, built on Java 25 and Vert.x 5.
 
 - **Embeddable ledger kernel.** The `ledger-core` domain has zero framework dependencies and can be embedded independently of the LedgerGate application. Its MySQL adapter uses Vert.x and Jackson. Postings, holds and settlements use exact integer amounts.
 - **Reactive stack with zero ORM.** The application uses Vert.x for HTTP and asynchronous MySQL and Redis access, with parameterized SQL and versioned migrations.
@@ -12,7 +12,7 @@ LedgerGate is a lightweight, fully reactive, programmable double-entry ledger ke
 
 ## Quick start
 
-Install Java 21, Maven 3.9+, Node.js 20.19+ or 22.12+ for the UI build, the MySQL 8 server and CLI, Redis 7+, OpenSSL, and Apache `htpasswd`. Use Node.js 22.18+ or 24 for the TypeScript unit tests. Start MySQL and Redis on loopback.
+Install Java 25, Maven 3.9+, Node.js 20.19+ or 22.12+ for the UI build, the MySQL 8 server and CLI, Redis 7+, OpenSSL, and Apache `htpasswd`. Use Node.js 22.18+ or 24 for the TypeScript unit tests. Start MySQL and Redis on loopback.
 
 1. In a local MySQL administrator session, create the schema and application user. Replace `CHANGE_ME_MYSQL_PASSWORD` with a new password before running the SQL, and use the same password in `.env`.
 

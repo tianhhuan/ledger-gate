@@ -4,7 +4,7 @@ Update [the OpenAPI contract](contracts/openapi.yaml) first when changing a publ
 
 Keep ledger business rules independent of gateway and admin concerns. `backend/ledger-core` has a framework-independent domain API and uses Vert.x only for its MySQL adapter. Keep money in integral minor units and preserve balanced, idempotent postings. Add new SQL migrations as new versions and preserve the original bytes of applied migrations.
 
-Use Java 21, Maven 3.9 and Node.js 22.18 or later within the Node 22 line for the CI-equivalent frontend commands. From the repository root run:
+Use Java 25, Maven 3.9 and Node.js 22.18 or later within the Node 22 line for the CI-equivalent frontend commands. From the repository root run:
 
 ```bash
 npm --prefix frontend ci
