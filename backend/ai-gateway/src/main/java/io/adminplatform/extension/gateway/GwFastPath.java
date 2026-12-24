@@ -260,7 +260,10 @@ final class GwFastPath {
         });
         provider.headers().forEach((name, value) -> {
             String lower = name.toLowerCase(Locale.ROOT);
-            if (!HOP.contains(lower) && !REQUEST_ONLY.contains(lower)) headers.set(name, value);
+            if (HOP.contains(lower) || REQUEST_ONLY.contains(lower)) return;
+            if (!GwSessionHeaders.dynamic(value)) headers.set(name, value);
+            else if (exchange.sessionId != null) headers.set(name, exchange.sessionId);
+            else headers.remove(name);
         });
         headers.set("Content-Type", "application/json").set("Accept-Encoding", "identity");
         switch (provider.protocol()) {

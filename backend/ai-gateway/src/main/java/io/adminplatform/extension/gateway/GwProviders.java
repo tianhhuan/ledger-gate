@@ -194,7 +194,7 @@ final class GwProviders {
             String endpoint = base + (protocol.equals("GEMINI") ? "/v1beta/models" : "/v1/models");
             var request = web.getAbs(endpoint).followRedirects(false).timeout(timeoutMs).as(BodyCodec.buffer());
             validateHeaders(headers);
-            headers.forEach(header -> request.putHeader(header.getKey(), (String) header.getValue()));
+            GwSessionHeaders.applyStatic(headers, request.headers());
             switch (protocol) {
                 case "OPENAI" -> request.putHeader("Authorization", "Bearer " + key);
                 case "ANTHROPIC" -> request.putHeader("x-api-key", key).putHeader("anthropic-version", "2023-06-01");
@@ -304,7 +304,7 @@ final class GwProviders {
             String endpoint = base + (protocol.equals("GEMINI") ? "/v1beta/models" : "/v1/models");
             var request = web.getAbs(endpoint).followRedirects(false).timeout(timeoutMs).as(BodyCodec.none());
             validateHeaders(headers);
-            headers.forEach(header -> request.putHeader(header.getKey(), (String) header.getValue()));
+            GwSessionHeaders.applyStatic(headers, request.headers());
             switch (protocol) {
                 case "OPENAI" -> request.putHeader("Authorization", "Bearer " + key);
                 case "ANTHROPIC" -> request.putHeader("x-api-key", key).putHeader("anthropic-version", "2023-06-01");
@@ -362,6 +362,8 @@ final class GwProviders {
             if (!(header.getValue() instanceof String value) || value.codePointCount(0, value.length()) > 4096
                     || value.chars().anyMatch(c -> (c < 32 && c != '\t') || c == 127))
                 throw ApiException.invalid("defaultHeaders", "Invalid header value");
+            if (value.startsWith("{session.") && !GwSessionHeaders.dynamic(value))
+                throw ApiException.invalid("defaultHeaders", "Expected {session.id} or {session.id!}");
         }
     }
 

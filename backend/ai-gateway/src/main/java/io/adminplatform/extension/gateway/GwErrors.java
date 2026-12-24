@@ -34,7 +34,7 @@ final class GwErrors {
             case OPENAI -> new JsonObject().put("error", error.put("type", openAiType).putNull("param").put("code", code));
             case ANTHROPIC -> {
                 if ("KEY_CONCURRENCY_LIMIT".equals(code) || "PROJECT_CONCURRENCY_LIMIT".equals(code)
-                        || "PREFLIGHT_UNAVAILABLE".equals(code)) {
+                        || "PREFLIGHT_UNAVAILABLE".equals(code) || "session_id_required".equals(code)) {
                     error.put("code", code);
                 }
                 yield new JsonObject().put("type", "error").put("error", error.put("type", anthropicType));

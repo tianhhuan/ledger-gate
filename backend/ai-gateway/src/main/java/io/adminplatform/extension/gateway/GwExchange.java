@@ -12,6 +12,7 @@ import static io.adminplatform.extension.gateway.GwPricingCalculator.Usage;
 
 final class GwExchange {
     final RoutingContext ctx;
+    final String sessionId;
     final Protocol protocol;
     final RouteType type;
     final String action;
@@ -48,6 +49,7 @@ final class GwExchange {
     GwExchange(RoutingContext ctx, Protocol protocol, RouteType type, String action, String model,
                String apiSurfaceOverride, byte[] clientAddress) {
         this.ctx = ctx;
+        this.sessionId = type == RouteType.CHAT ? GwSessionHeaders.extract(ctx.request().headers()) : null;
         this.protocol = protocol;
         this.type = type;
         this.action = action;

@@ -70,6 +70,7 @@ final class GwStickyRouter {
         if (exchange.route.routingStrategy() != CACHE_AFFINITY || exchange.route.stickyTtlSec() <= 0) return null;
         String header = exchange.ctx.request().getHeader("X-GW-Affinity-Key");
         if (header == null || header.isBlank()) header = exchange.ctx.request().getHeader("X-Session-Id");
+        if (header == null || header.isBlank()) header = exchange.sessionId;
         return fingerprint(exchange.key.id(), exchange.model, header, exchange.body);
     }
 

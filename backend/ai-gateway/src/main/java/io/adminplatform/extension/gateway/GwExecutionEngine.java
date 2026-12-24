@@ -95,6 +95,12 @@ final class GwExecutionEngine {
         }
         var selected = selection;
         var target = selected.target();
+        if (exchange.type == GwConfigSnapshot.RouteType.CHAT && exchange.sessionId == null
+                && target.provider().headers().containsValue(GwSessionHeaders.REQUIRED)) {
+            releaseProbe(selected);
+            exchange.error(400, "session_id_required", "Session ID is required by the selected provider");
+            return;
+        }
         exchange.target = target;
         exchange.providerKey = selected.key();
         attempts.count++;
@@ -108,7 +114,8 @@ final class GwExecutionEngine {
                 releaseProbe(selected);
                 var provider = target.provider();
                 var request = new CrossProtocolGatewayPipeline.Request(exchange.ctx, exchange.protocol.name(),
-                        provider.protocol().name(), provider.baseUrl(), target.model(), selected.key().apiKey(), provider.headers(),
+                        provider.protocol().name(), provider.baseUrl(), target.model(), selected.key().apiKey(),
+                        GwSessionHeaders.resolve(provider.headers(), exchange.sessionId),
                         provider.timeoutMs(), exchange.body, exchange.streaming);
                 Future.succeededFuture(request).compose(crossProtocol::execute).onComplete(result -> {
                     if (result.succeeded()) exchange.complete(exchange.ctx.response().getStatusCode(), null);

@@ -77,7 +77,7 @@ final class GwMediaJobSupport {
 
     static MultiMap upstreamAuthHeaders(Provider provider) {
         MultiMap headers = HttpHeaders.headers();
-        provider.headers().forEach(headers::set);
+        GwSessionHeaders.resolve(provider.headers(), null).forEach(headers::set);
         if (provider.protocol() == Protocol.GEMINI) {
             headers.set("x-goog-api-key", provider.apiKey());
         } else {
