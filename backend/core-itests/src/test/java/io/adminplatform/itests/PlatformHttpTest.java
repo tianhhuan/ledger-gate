@@ -24,7 +24,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -188,6 +191,11 @@ final class PlatformHttpTest {
         avatar();
         var summary = json(ok("getDashboardSummary", ROOT + "/dashboard/summary"));
         assertTrue(summary.getLong("userCount") >= 1);
+        assertTrue(summary.getLong("enabledUserCount") >= 1);
+        var activity = json(ok("getDashboardActivity", ROOT + "/dashboard/activity"));
+        assertEquals("UTC", activity.getString("timeZone"));
+        assertEquals(7, activity.getJsonArray("buckets").size());
+        assertTrue(activity.getJsonArray("recent").size() <= 5);
         var navigation = json(ok("getNavigation", ROOT + "/menus/nav"));
         assertFalse(navigation.encode().contains("Layout"));
         assertFalse(navigation.encode().contains("ParentView"));
@@ -634,6 +642,118 @@ final class PlatformHttpTest {
 
         assertStatus(400, call("GET", ROOT + "/users?from=2030-01-01T00:00:00Z", null, access));
         assertStatus(400, call("GET", ROOT + "/audit-logs?action=" + "x".repeat(65), null, access));
+    }
+
+    @Test @Order(10) void dashboardActivityAggregatesBucketsAndRespectsPermissionAndTimeZone() throws Exception {
+        clearLoginLimits();
+        access = login("admin", env.seedPassword).getString("accessToken");
+        assertStatus(401, call("GET", ROOT + "/dashboard/activity", null, null));
+        assertStatus(400, call("GET", ROOT + "/dashboard/activity?tz=Invalid/Zone", null, access));
+        assertStatus(400, call("GET", ROOT + "/dashboard/activity?tz=", null, access));
+
+        String regularId = createUser("dash_regular", null);
+        String otherId = createUser("dash_other", null);
+        clearLoginLimits();
+        String regularToken = login("dash_regular", USER_PASSWORD).getString("accessToken");
+
+        // Verify summary reflects enabledUserCount after disabling dash_other
+        var beforeDisable = json(ok("getDashboardSummary", ROOT + "/dashboard/summary"));
+        ok("setUserStatus", ROOT + "/users/" + otherId + "/status", object("enabled", false));
+        var afterDisable = json(ok("getDashboardSummary", ROOT + "/dashboard/summary"));
+        assertEquals(beforeDisable.getLong("userCount"), afterDisable.getLong("userCount"));
+        assertEquals(beforeDisable.getLong("enabledUserCount") - 1, afterDisable.getLong("enabledUserCount"));
+
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        LocalDateTime regDay2Evening = todayUtc.minusDays(2).atTime(20, 0);
+        LocalDateTime regDay1Morning = todayUtc.minusDays(1).atTime(2, 0);
+        LocalDateTime regOld = todayUtc.minusDays(10).atTime(12, 0);
+        LocalDateTime regRecent1 = todayUtc.minusDays(1).atTime(10, 0);
+        LocalDateTime regRecent2 = todayUtc.minusDays(1).atTime(11, 0);
+        LocalDateTime regRecent3 = todayUtc.minusDays(1).atTime(12, 0);
+        LocalDateTime otherNewer1 = todayUtc.minusDays(1).atTime(15, 0);
+        LocalDateTime otherNewer2 = todayUtc.minusDays(1).atTime(16, 0);
+
+        insertAuditBatch(List.of(
+                new AuditSeed(regularId, "dash_regular", "reg-old", regOld),
+                new AuditSeed(regularId, "dash_regular", "reg-day2-20z", regDay2Evening),
+                new AuditSeed(regularId, "dash_regular", "reg-day1-02z", regDay1Morning),
+                new AuditSeed(regularId, "dash_regular", "reg-recent-1", regRecent1),
+                new AuditSeed(regularId, "dash_regular", "reg-recent-2", regRecent2),
+                new AuditSeed(regularId, "dash_regular", "reg-recent-3", regRecent3),
+                new AuditSeed(otherId, "dash_other", "other-newer-1", otherNewer1),
+                new AuditSeed(otherId, "dash_other", "other-newer-2", otherNewer2)
+        ));
+
+        // Regular user (without sys:audit:read) sees ONLY their own logs in UTC, Asia/Shanghai, and America/New_York
+        var regUtc = json(ok("getDashboardActivity", ROOT + "/dashboard/activity?tz=UTC", null, regularToken));
+        assertEquals("UTC", regUtc.getString("timeZone"));
+        assertEquals(7, regUtc.getJsonArray("buckets").size());
+        var regUtcBuckets = bucketMap(regUtc.getJsonArray("buckets"));
+        assertEquals(1L, regUtcBuckets.get(todayUtc.minusDays(2).toString()));
+        assertEquals(4L, regUtcBuckets.get(todayUtc.minusDays(1).toString()));
+        var regRecent = regUtc.getJsonArray("recent");
+        assertEquals(5, regRecent.size());
+        for (int i = 0; i < regRecent.size(); i++) {
+            assertEquals(regularId, regRecent.getJsonObject(i).getString("actorUserId"));
+        }
+        assertFalse(regRecent.encode().contains("dash_other"));
+
+        var regShanghai = json(ok("getDashboardActivity", ROOT + "/dashboard/activity?tz=Asia/Shanghai", null, regularToken));
+        assertEquals("Asia/Shanghai", regShanghai.getString("timeZone"));
+        var shanghaiBuckets = bucketMap(regShanghai.getJsonArray("buckets"));
+        String shiftedShanghaiDate = regDay2Evening.atOffset(ZoneOffset.UTC)
+                .atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
+        assertEquals(todayUtc.minusDays(1).toString(), shiftedShanghaiDate);
+        assertEquals(5L, shanghaiBuckets.get(shiftedShanghaiDate));
+
+        var regNewYork = json(ok("getDashboardActivity", ROOT + "/dashboard/activity?tz=America/New_York", null, regularToken));
+        assertEquals("America/New_York", regNewYork.getString("timeZone"));
+        var nyBuckets = bucketMap(regNewYork.getJsonArray("buckets"));
+        String shiftedNyDate = regDay1Morning.atOffset(ZoneOffset.UTC)
+                .atZoneSameInstant(ZoneId.of("America/New_York")).toLocalDate().toString();
+        assertEquals(todayUtc.minusDays(2).toString(), shiftedNyDate);
+        assertEquals(2L, nyBuckets.get(shiftedNyDate));
+
+        // Admin user (with sys:audit:read) includes both dash_regular and dash_other rows
+        var adminUtc = json(ok("getDashboardActivity", ROOT + "/dashboard/activity?tz=UTC"));
+        var adminBuckets = bucketMap(adminUtc.getJsonArray("buckets"));
+        assertTrue(adminBuckets.get(todayUtc.minusDays(1).toString()) >= 6L);
+        assertEquals(5, adminUtc.getJsonArray("recent").size());
+    }
+
+    private record AuditSeed(String actorId, String actorUsername, String requestId, LocalDateTime createdAt) {}
+
+    private void insertAuditBatch(List<AuditSeed> rows) throws Exception {
+        String placeholders = String.join(",", java.util.Collections.nCopies(rows.size(), "(?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+        List<Object> params = new ArrayList<>(rows.size() * 13);
+        for (AuditSeed row : rows) {
+            params.add(new BigDecimal(row.actorId()));
+            params.add(row.actorUsername());
+            params.add("dashboard");
+            params.add("syntheticActivity");
+            params.add(null);
+            params.add(null);
+            params.add("synthetic " + row.requestId());
+            params.add(row.requestId());
+            params.add("127.0.0.1");
+            params.add("test");
+            params.add("SUCCESS");
+            params.add(1);
+            params.add(row.createdAt());
+        }
+        await(env.setup.preparedQuery(
+                "INSERT INTO sys_audit_log (actor_user_id,actor_username,module,action,target_type,target_id,summary,request_id,ip,user_agent,status,duration_ms,created_at) VALUES "
+                        + placeholders)
+                .execute(Tuple.wrap(params)));
+    }
+
+    private static Map<String, Long> bucketMap(JsonArray buckets) {
+        var map = new java.util.LinkedHashMap<String, Long>();
+        for (int i = 0; i < buckets.size(); i++) {
+            var item = buckets.getJsonObject(i);
+            map.put(item.getString("date"), item.getLong("count"));
+        }
+        return map;
     }
 
     private void clearLoginLimits() throws Exception {

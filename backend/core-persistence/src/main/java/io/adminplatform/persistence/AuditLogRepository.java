@@ -4,12 +4,17 @@ import io.adminplatform.api.PageQuery;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Pool;
+import io.vertx.sqlclient.Row;
 
 public final class AuditLogRepository {
     private static final String FIELDS = "id,actor_user_id,actor_username,module,action,target_type,target_id,summary,request_id,ip,user_agent,status,duration_ms,detail_json,created_at";
     private final Pool pool;
 
     public AuditLogRepository(Pool pool) { this.pool = pool; }
+
+    static JsonObject fromRow(Row row) {
+        return Sql.json(row, FIELDS);
+    }
 
     public Future<Void> append(JsonObject event) {
         return Sql.insert(pool, "sys_audit_log", event).mapEmpty();

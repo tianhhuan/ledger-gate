@@ -1,14 +1,14 @@
 package io.adminplatform.extension.gateway;
 
 import io.adminplatform.infra.LuaScriptLoader;
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.vertx.core.Future;
-import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
-import io.vertx.redis.client.Request;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 
 final class GwRateLimitAndBudgetService {
@@ -18,24 +18,20 @@ final class GwRateLimitAndBudgetService {
     }
 
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("uuuuMM", Locale.ROOT).withZone(ZoneOffset.UTC);
-    private final Redis redis;
-    private final String prefix;
-    private final String script;
-    private final String mediaPreflightScript;
-    private final String mediaReleaseScript;
+    private final RedisScriptExecutor scripts;
     private final SpendRehydrator rehydrator;
 
     GwRateLimitAndBudgetService(Redis redis, String prefix) {
-        this(redis, prefix, null);
+        this(new RedisScriptExecutor(redis, prefix), null);
     }
 
     GwRateLimitAndBudgetService(Redis redis, String prefix, SpendRehydrator rehydrator) {
-        this.redis = redis;
-        this.prefix = prefix;
+        this(new RedisScriptExecutor(redis, prefix), rehydrator);
+    }
+
+    GwRateLimitAndBudgetService(RedisScriptExecutor scripts, SpendRehydrator rehydrator) {
+        this.scripts = scripts;
         this.rehydrator = rehydrator;
-        this.script = loadScript("/gw-preflight.lua");
-        this.mediaPreflightScript = loadScript("/gw-media-preflight.lua");
-        this.mediaReleaseScript = loadScript("/gw-media-release.lua");
     }
 
     static String loadScript(String path) {
@@ -55,16 +51,16 @@ final class GwRateLimitAndBudgetService {
     private Future<String> evalCheck(GwConfigSnapshot.Key key, String deptLimit, Instant now, boolean allowRehydrate) {
         String minute = key.id() + ":" + Math.floorDiv(now.getEpochSecond(), 60);
         String month = MONTH.format(now);
-        return redis.send(Request.cmd(Command.EVAL).arg(script).arg(6)
-                .arg(prefix + "gw:rl:rpm:" + minute)
-                .arg(prefix + "gw:rl:tpm:" + minute)
-                .arg(prefix + "gw:spend:key:" + key.id() + ":" + month)
-                .arg(prefix + "gw:spend:key:" + key.id() + ":total")
-                .arg(prefix + "gw:spend:dept:" + key.deptId() + ":" + month)
-                .arg(prefix + "gw:frozen:dept:" + key.deptId() + ":" + month)
-                .arg(limit(key.rpm())).arg(limit(key.tpm())).arg(limit(key.monthlyQuota()))
-                .arg(limit(key.totalQuota())).arg(deptLimit == null ? "-1" : deptLimit)
-                .arg(allowRehydrate ? "1" : "0")).map(Object::toString);
+        return scripts.eval(GwScripts.PREFLIGHT, List.of(
+                        "gw:rl:rpm:" + minute,
+                        "gw:rl:tpm:" + minute,
+                        "gw:spend:key:" + key.id() + ":" + month,
+                        "gw:spend:key:" + key.id() + ":total",
+                        "gw:spend:dept:" + key.deptId() + ":" + month,
+                        "gw:frozen:dept:" + key.deptId() + ":" + month),
+                limit(key.rpm()), limit(key.tpm()), limit(key.monthlyQuota()),
+                limit(key.totalQuota()), deptLimit == null ? "-1" : deptLimit,
+                allowRehydrate ? "1" : "0").map(Object::toString);
     }
 
     Future<String> checkMedia(GwConfigSnapshot.Key key, String deptLimit, Instant now) {
@@ -80,45 +76,45 @@ final class GwRateLimitAndBudgetService {
     private Future<String> evalMediaCheck(GwConfigSnapshot.Key key, String deptLimit, Instant now, boolean allowRehydrate) {
         String minute = key.id() + ":" + Math.floorDiv(now.getEpochSecond(), 60);
         String month = MONTH.format(now);
-        return redis.send(Request.cmd(Command.EVAL).arg(mediaPreflightScript).arg(7)
-                .arg(prefix + "gw:rl:rpm:" + minute)
-                .arg(prefix + "gw:rl:tpm:" + minute)
-                .arg(prefix + "gw:spend:key:" + key.id() + ":" + month)
-                .arg(prefix + "gw:spend:key:" + key.id() + ":total")
-                .arg(prefix + "gw:spend:dept:" + key.deptId() + ":" + month)
-                .arg(prefix + "gw:frozen:dept:" + key.deptId() + ":" + month)
-                .arg(prefix + "gw:jobs:active:" + key.id())
-                .arg(limit(key.rpm())).arg(limit(key.tpm())).arg(limit(key.monthlyQuota()))
-                .arg(limit(key.totalQuota())).arg(deptLimit == null ? "-1" : deptLimit)
-                .arg(allowRehydrate ? "1" : "0")
-                .arg(limit(key.maxConcurrentJobs()))).map(Object::toString);
+        return scripts.eval(GwScripts.MEDIA_PREFLIGHT, List.of(
+                        "gw:rl:rpm:" + minute,
+                        "gw:rl:tpm:" + minute,
+                        "gw:spend:key:" + key.id() + ":" + month,
+                        "gw:spend:key:" + key.id() + ":total",
+                        "gw:spend:dept:" + key.deptId() + ":" + month,
+                        "gw:frozen:dept:" + key.deptId() + ":" + month,
+                        "gw:jobs:active:" + key.id()),
+                limit(key.rpm()), limit(key.tpm()), limit(key.monthlyQuota()),
+                limit(key.totalQuota()), deptLimit == null ? "-1" : deptLimit,
+                allowRehydrate ? "1" : "0",
+                limit(key.maxConcurrentJobs())).map(Object::toString);
     }
 
     Future<Void> reserveMediaFrozen(long deptId, YearMonth month, long amount) {
         if (amount <= 0) return Future.succeededFuture();
         String cycle = month.format(DateTimeFormatter.ofPattern("uuuuMM", Locale.ROOT));
-        return redis.send(Request.cmd(Command.EVAL).arg(mediaReleaseScript).arg(5)
-                .arg(prefix + "gw:jobs:active:0")
-                .arg(prefix + "gw:frozen:dept:" + deptId + ":" + cycle)
-                .arg(prefix + "gw:spend:key:0:" + cycle)
-                .arg(prefix + "gw:spend:key:0:total")
-                .arg(prefix + "gw:spend:dept:" + deptId + ":" + cycle)
-                .arg("0").arg(Long.toString(amount)).arg("0").arg("0")).mapEmpty();
+        return scripts.eval(GwScripts.MEDIA_RELEASE, List.of(
+                        "gw:jobs:active:0",
+                        "gw:frozen:dept:" + deptId + ":" + cycle,
+                        "gw:spend:key:0:" + cycle,
+                        "gw:spend:key:0:total",
+                        "gw:spend:dept:" + deptId + ":" + cycle),
+                "0", Long.toString(amount), "0", "0").mapEmpty();
     }
 
     Future<Void> settleOrReleaseMedia(long keyId, long deptId, YearMonth month,
                                       long releaseFrozenAmount, long billedNanoUsd) {
         String cycle = month.format(DateTimeFormatter.ofPattern("uuuuMM", Locale.ROOT));
-        return redis.send(Request.cmd(Command.EVAL).arg(mediaReleaseScript).arg(5)
-                .arg(prefix + "gw:jobs:active:" + keyId)
-                .arg(prefix + "gw:frozen:dept:" + deptId + ":" + cycle)
-                .arg(prefix + "gw:spend:key:" + keyId + ":" + cycle)
-                .arg(prefix + "gw:spend:key:" + keyId + ":total")
-                .arg(prefix + "gw:spend:dept:" + deptId + ":" + cycle)
-                .arg("1")
-                .arg("0")
-                .arg(Long.toString(Math.max(0L, releaseFrozenAmount)))
-                .arg(Long.toString(Math.max(0L, billedNanoUsd)))).mapEmpty();
+        return scripts.eval(GwScripts.MEDIA_RELEASE, List.of(
+                        "gw:jobs:active:" + keyId,
+                        "gw:frozen:dept:" + deptId + ":" + cycle,
+                        "gw:spend:key:" + keyId + ":" + cycle,
+                        "gw:spend:key:" + keyId + ":total",
+                        "gw:spend:dept:" + deptId + ":" + cycle),
+                "1",
+                "0",
+                Long.toString(Math.max(0L, releaseFrozenAmount)),
+                Long.toString(Math.max(0L, billedNanoUsd))).mapEmpty();
     }
 
     private static String limit(Number value) { return value == null ? "-1" : value.toString(); }

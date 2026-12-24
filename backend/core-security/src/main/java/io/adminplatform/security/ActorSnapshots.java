@@ -3,6 +3,7 @@ package io.adminplatform.security;
 import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.IdentityDirectory;
+import io.adminplatform.infra.RedisScript;
 import io.vertx.core.Future;
 import io.vertx.redis.client.Command;
 import java.util.LinkedHashMap;
@@ -14,14 +15,14 @@ final class ActorSnapshots {
     private static final String EPOCH = "rbac:epoch";
     private static final String MUTATIONS = "rbac:mutations";
     private static final int CAPACITY = 4096;
-    private static final String STATE = """
+    private static final RedisScript STATE = RedisScript.of("actor-snapshots-state", """
             return {redis.call('GET', KEYS[1]) or '0', redis.call('HLEN', KEYS[2])}
-            """;
-    private static final String COMPLETE = """
+            """);
+    private static final RedisScript COMPLETE = RedisScript.of("actor-snapshots-complete", """
             redis.call('INCR', KEYS[1])
             redis.call('HDEL', KEYS[2], ARGV[1])
             return 1
-            """;
+            """);
     private record Entry(String epoch, Actor actor) {}
     private record State(String epoch, boolean changing) {}
 

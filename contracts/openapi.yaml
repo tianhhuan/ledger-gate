@@ -352,6 +352,35 @@ paths:
           $ref: '#/components/responses/Forbidden'
         default:
           $ref: '#/components/responses/Error'
+  /api/v1/dashboard/activity:
+    get:
+      tags:
+        - Dashboard
+      operationId: getDashboardActivity
+      summary: 获取仪表盘活动趋势与近期日志
+      description: 按指定 IANA 时区统计近 7 个本地日历日（含当天，无数据日期补零）的操作数及最近 5 条可见审计日志。具备 sys:audit:read 权限返回全量日志范围，否则仅返回当前用户自身日志。
+      parameters:
+        - name: tz
+          in: query
+          required: false
+          description: IANA 时区标识，例如 Asia/Shanghai 或 UTC。缺省时回退为 UTC。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        '200':
+          description: 操作成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardActivity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/users:
     get:
       tags:
@@ -7686,6 +7715,45 @@ components:
         onlineSessionCount:
           type: integer
           minimum: 0
+        generatedAt:
+          $ref: '#/components/schemas/UtcTimestamp'
+    DashboardActivityBucket:
+      type: object
+      additionalProperties: false
+      required:
+        - date
+        - count
+      properties:
+        date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+        count:
+          type: integer
+          minimum: 0
+    DashboardActivity:
+      type: object
+      additionalProperties: false
+      required:
+        - timeZone
+        - buckets
+        - recent
+        - generatedAt
+      properties:
+        timeZone:
+          type: string
+          minLength: 1
+          maxLength: 64
+        buckets:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            $ref: '#/components/schemas/DashboardActivityBucket'
+        recent:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/AuditLog'
         generatedAt:
           $ref: '#/components/schemas/UtcTimestamp'
     OnlineSession:

@@ -4,6 +4,7 @@ import io.adminplatform.api.Actor;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.DataScope;
 import io.adminplatform.api.PageQuery;
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -35,8 +36,6 @@ final class GwAlertService {
             "DEPT_BUDGET_RATIO", "PROJECT_BUDGET_RATIO", "KEY_QUOTA_RATIO", "PROVIDER_HEALTH", "RECONCILE_MISMATCH");
     private static final Set<String> SEVERITIES = Set.of("INFO", "WARNING", "CRITICAL");
     private static final String LOCK_TTL_MS = "60000";
-    private static final String UNLOCK_LUA =
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
     private static final int MAX_URL_ENC_BYTES = 1024;
     private static final int MAX_SECRET_ENC_BYTES = 512;
     private static final int MAX_ERROR_LEN = 500;
@@ -44,7 +43,7 @@ final class GwAlertService {
     private final Vertx vertx;
     private final Pool pool;
     private final Redis redis;
-    private final String redisPrefix;
+    private final RedisScriptExecutor scripts;
     private final GwCryptoService crypto;
     private final GwWebhookSender webhookSender;
     private final GwAlertEvaluator evaluator;
@@ -55,10 +54,15 @@ final class GwAlertService {
 
     GwAlertService(Vertx vertx, Pool pool, Redis redis, String redisPrefix, GwCryptoService crypto,
                    GwWebhookSender webhookSender, GwAlertEvaluator evaluator, long evalIntervalMs) {
+        this(vertx, pool, redis, new RedisScriptExecutor(redis, redisPrefix), crypto, webhookSender, evaluator, evalIntervalMs);
+    }
+
+    GwAlertService(Vertx vertx, Pool pool, Redis redis, RedisScriptExecutor scripts, GwCryptoService crypto,
+                   GwWebhookSender webhookSender, GwAlertEvaluator evaluator, long evalIntervalMs) {
         this.vertx = vertx;
         this.pool = pool;
         this.redis = redis;
-        this.redisPrefix = redisPrefix == null ? "" : redisPrefix;
+        this.scripts = scripts;
         this.crypto = crypto;
         this.webhookSender = webhookSender;
         this.evaluator = evaluator;
@@ -501,7 +505,7 @@ final class GwAlertService {
                 LIMIT 1
                 """, ruleId, normalizedDedup, cooldownSec).compose(existing -> {
             if (existing != null) return Future.succeededFuture(false);
-            String cdKey = redisPrefix + "gw:alert:cd:" + ruleId + ":" + VirtualKeyCodec.sha256(normalizedDedup);
+            String cdKey = scripts.key("gw:alert:cd:" + ruleId + ":" + VirtualKeyCodec.sha256(normalizedDedup));
             return redis.send(Request.cmd(Command.SET).arg(cdKey).arg("1").arg("NX").arg("EX").arg(Integer.toString(cooldownSec)))
                     .map(reply -> reply != null);
         });
@@ -543,9 +547,9 @@ final class GwAlertService {
     }
 
     private Future<JsonObject> withEvalLock(boolean manual, Supplier<Future<JsonObject>> action) {
-        String lockKey = redisPrefix + "gw:lock:alert:eval";
+        String lockKey = "gw:lock:alert:eval";
         String token = UUID.randomUUID().toString();
-        return redis.send(Request.cmd(Command.SET).arg(lockKey).arg(token).arg("NX").arg("PX").arg(LOCK_TTL_MS))
+        return redis.send(Request.cmd(Command.SET).arg(scripts.key(lockKey)).arg(token).arg("NX").arg("PX").arg(LOCK_TTL_MS))
                 .compose(acquired -> {
                     if (acquired == null) {
                         if (manual) {
@@ -568,7 +572,7 @@ final class GwAlertService {
     }
 
     private Future<Void> releaseLock(String lockKey, String token) {
-        return redis.send(Request.cmd(Command.EVAL).arg(UNLOCK_LUA).arg(1).arg(lockKey).arg(token))
+        return scripts.eval(GwScripts.UNLOCK, List.of(lockKey), token)
                 .<Void>mapEmpty()
                 .recover(ignored -> Future.succeededFuture());
     }

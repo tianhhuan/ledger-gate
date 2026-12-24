@@ -3,6 +3,7 @@ package io.adminplatform.extension.gateway;
 import io.adminplatform.api.ApiException;
 import io.adminplatform.api.PageQuery;
 import io.adminplatform.infra.RedisDistributedLock;
+import io.adminplatform.infra.RedisScriptExecutor;
 import io.ledger.core.LedgerFacade;
 import io.ledger.core.model.ReconcileReport;
 import io.vertx.core.Future;
@@ -34,7 +35,6 @@ final class GwReconcileService {
     private final Vertx vertx;
     private final Pool pool;
     private final RedisDistributedLock distributedLock;
-    private final String redisPrefix;
     private final LedgerFacade ledger;
     private final GwAlertService alertService;
     private final long intervalMs;
@@ -49,10 +49,14 @@ final class GwReconcileService {
 
     GwReconcileService(Vertx vertx, Pool pool, Redis redis, String redisPrefix, LedgerFacade ledger,
                        GwAlertService alertService, long intervalMs) {
+        this(vertx, pool, redis, new RedisScriptExecutor(redis, redisPrefix), ledger, alertService, intervalMs);
+    }
+
+    GwReconcileService(Vertx vertx, Pool pool, Redis redis, RedisScriptExecutor scripts, LedgerFacade ledger,
+                       GwAlertService alertService, long intervalMs) {
         this.vertx = vertx;
         this.pool = pool;
-        this.distributedLock = new RedisDistributedLock(redis);
-        this.redisPrefix = redisPrefix == null ? "" : redisPrefix;
+        this.distributedLock = new RedisDistributedLock(redis, scripts);
         this.ledger = ledger;
         this.alertService = alertService;
         this.intervalMs = intervalMs;
@@ -212,7 +216,7 @@ final class GwReconcileService {
     }
 
     private Future<JsonObject> withReconcileLock(boolean manual, Supplier<Future<JsonObject>> action) {
-        String lockKey = redisPrefix + "gw:lock:reconcile:" + GwLedgerBridge.LEDGER;
+        String lockKey = "gw:lock:reconcile:" + GwLedgerBridge.LEDGER;
         return distributedLock.tryAcquire(lockKey, LOCK_TTL_MS)
                 .compose(maybeLease -> {
                     if (maybeLease.isEmpty()) {

@@ -1,9 +1,7 @@
 package io.adminplatform.infra;
 
 import io.vertx.core.Future;
-import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Redis;
-import io.vertx.redis.client.Request;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -22,15 +20,19 @@ public final class RedisConcurrencyLimiter {
     private static final int CANCELLED_BEFORE_ACQUIRE = 2;
     private static final int RELEASED = 3;
 
-    private final String acquireScript = LuaScriptLoader.load(
+    private static final RedisScript ACQUIRE_SCRIPT = RedisScript.fromResource(
             RedisConcurrencyLimiter.class, "/infra-concurrency-acquire.lua");
-    private final String releaseScript = LuaScriptLoader.load(
+    private static final RedisScript RELEASE_SCRIPT = RedisScript.fromResource(
             RedisConcurrencyLimiter.class, "/infra-concurrency-release.lua");
-    private final Redis redis;
+    private final RedisScriptExecutor scripts;
     private final long leaseMs;
 
     public RedisConcurrencyLimiter(Redis redis, long leaseMs) {
-        this.redis = Objects.requireNonNull(redis, "redis");
+        this(new RedisScriptExecutor(Objects.requireNonNull(redis, "redis"), ""), leaseMs);
+    }
+
+    public RedisConcurrencyLimiter(RedisScriptExecutor scripts, long leaseMs) {
+        this.scripts = Objects.requireNonNull(scripts, "scripts");
         if (leaseMs <= 0) {
             throw new IllegalArgumentException("Concurrency leaseMs must be positive");
         }
@@ -69,21 +71,19 @@ public final class RedisConcurrencyLimiter {
         }
 
         long now = System.currentTimeMillis();
-        Request req = Request.cmd(Command.EVAL)
-                .arg(acquireScript)
-                .arg(buckets.size());
-        for (Bucket bucket : buckets) {
-            req.arg(bucket.redisKey());
-        }
-        req.arg(now)
-                .arg(now + leaseMs)
-                .arg(lease.id())
-                .arg(leaseMs + 60_000L);
-        for (Bucket bucket : buckets) {
-            req.arg(bucket.maxConcurrent());
+        List<String> keys = new ArrayList<>(buckets.size());
+        String[] args = new String[4 + buckets.size()];
+        args[0] = Long.toString(now);
+        args[1] = Long.toString(now + leaseMs);
+        args[2] = lease.id();
+        args[3] = Long.toString(leaseMs + 60_000L);
+        for (int i = 0; i < buckets.size(); i++) {
+            Bucket bucket = buckets.get(i);
+            keys.add(bucket.redisKey());
+            args[4 + i] = Integer.toString(bucket.maxConcurrent());
         }
 
-        return redis.send(req).transform(result -> {
+        return scripts.eval(ACQUIRE_SCRIPT, keys, args).transform(result -> {
             if (result.failed()) {
                 lease.markNotAcquired();
                 return Future.succeededFuture(new AcquireResult.Unavailable(result.cause()));
@@ -183,14 +183,11 @@ public final class RedisConcurrencyLimiter {
             if (buckets.isEmpty()) {
                 return;
             }
-            Request req = Request.cmd(Command.EVAL)
-                    .arg(releaseScript)
-                    .arg(buckets.size());
+            List<String> keys = new ArrayList<>(buckets.size());
             for (Bucket bucket : buckets) {
-                req.arg(bucket.redisKey());
+                keys.add(bucket.redisKey());
             }
-            req.arg(id);
-            redis.send(req)
+            scripts.eval(RELEASE_SCRIPT, keys, id)
                     .onFailure(failure -> LOG.warn("Failed to release concurrency lease {}", id, failure));
         }
     }

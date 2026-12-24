@@ -53,7 +53,8 @@ final class LedgerPeriodRepository {
         }
     }
 
-    private static final int BATCH_SIZE = 500;
+    private static final int BATCH_SIZE = 250;
+    private static final String BALANCE_ROW_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     private final Pool pool;
 
     LedgerPeriodRepository(Pool pool) {
@@ -126,22 +127,42 @@ final class LedgerPeriodRepository {
     }
 
     private static Future<Void> saveBalances(SqlClient conn, long id, String ledger, List<Balance> rows) {
-        var insert = conn.preparedQuery("""
-                INSERT INTO ledger_period_balance (period_id, ledger_code, account_id, account_code, account_name,
-                    asset_code, account_type, normal_side, opening_balance, period_debit, period_credit, closing_balance)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """);
+        if (rows.isEmpty()) return Future.succeededFuture();
         Future<Void> pending = Future.succeededFuture();
         for (int start = 0; start < rows.size(); start += BATCH_SIZE) {
             var batch = rows.subList(start, Math.min(start + BATCH_SIZE, rows.size()));
-            pending = pending.compose(ignored -> insert.executeBatch(batch.stream().map(row -> {
-                var a = row.amounts();
-                return Tuple.wrap(new Object[] {id, ledger, row.accountId(), row.accountCode(), row.accountName(),
-                        row.asset().code(), row.accountType(), row.normalSide().name(), new BigDecimal(a.opening()),
-                        new BigDecimal(a.debit()), new BigDecimal(a.credit()), new BigDecimal(a.closing())});
-            }).toList()).mapEmpty());
+            String sql = balanceInsertSql(batch.size());
+            Tuple args = balanceInsertArgs(id, ledger, batch);
+            pending = pending.compose(ignored -> conn.preparedQuery(sql).execute(args).mapEmpty());
         }
         return pending;
+    }
+
+    static String balanceInsertSql(int count) {
+        return """
+                INSERT INTO ledger_period_balance (period_id, ledger_code, account_id, account_code, account_name,
+                    asset_code, account_type, normal_side, opening_balance, period_debit, period_credit, closing_balance)
+                VALUES\s""" + String.join(", ", java.util.Collections.nCopies(count, BALANCE_ROW_PLACEHOLDERS));
+    }
+
+    static Tuple balanceInsertArgs(long id, String ledger, List<Balance> batch) {
+        var values = new ArrayList<Object>(batch.size() * 12);
+        for (Balance row : batch) {
+            var a = row.amounts();
+            values.add(id);
+            values.add(ledger);
+            values.add(row.accountId());
+            values.add(row.accountCode());
+            values.add(row.accountName());
+            values.add(row.asset().code());
+            values.add(row.accountType());
+            values.add(row.normalSide().name());
+            values.add(new BigDecimal(a.opening()));
+            values.add(new BigDecimal(a.debit()));
+            values.add(new BigDecimal(a.credit()));
+            values.add(new BigDecimal(a.closing()));
+        }
+        return Tuple.tuple(values);
     }
 
     static BalanceQuery live(String ledger, String assetCode, Instant from, Instant to) {

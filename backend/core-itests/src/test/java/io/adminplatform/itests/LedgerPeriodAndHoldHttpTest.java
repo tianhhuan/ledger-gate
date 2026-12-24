@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -100,7 +101,17 @@ final class LedgerPeriodAndHoldHttpTest {
                         'FORBID', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3) FROM seq
                     """).execute(Tuple.of(LEDGER)));
             var close = closeBody(LEDGER, today);
-            var period = checked("closeLedgerPeriod", CLOSE, close);
+            var firstClose = callAsync("POST", CLOSE, close, admin);
+            var secondClose = callAsync("POST", CLOSE, close, admin);
+            var outcomes = List.of(firstClose.join(), secondClose.join());
+            var created = outcomes.stream().filter(res -> res.statusCode() == 201).toList();
+            var conflicted = outcomes.stream().filter(res -> res.statusCode() == 409).toList();
+            assertEquals(1, created.size(), () -> outcomes.stream().map(res -> res.statusCode() + ":" + res.body()).toList().toString());
+            assertEquals(1, conflicted.size(), () -> outcomes.stream().map(res -> res.statusCode() + ":" + res.body()).toList().toString());
+            var period = expect(201, created.getFirst());
+            contract.validateResponse(ledgerOperations.get("closeLedgerPeriod"), period);
+            covered.add("closeLedgerPeriod");
+            assertError(409, "CONFLICT", conflicted.getFirst());
             assertEquals(503, period.getInteger("accountCount"));
             assertEquals(6L, period.getLong("entryCount"));
             assertTrue(period.getBoolean("balanced"));
@@ -284,11 +295,19 @@ final class LedgerPeriodAndHoldHttpTest {
     }
 
     private HttpResponse<String> call(String method, String path, JsonObject body, String token) throws Exception {
+        return client.send(buildRequest(method, path, body, token), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private CompletableFuture<HttpResponse<String>> callAsync(String method, String path, JsonObject body, String token) {
+        return client.sendAsync(buildRequest(method, path, body, token), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest buildRequest(String method, String path, JsonObject body, String token) {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + env.port + path)).timeout(Duration.ofSeconds(15));
         if (token != null) request.header("Authorization", "Bearer " + token);
         if (body != null) request.header("Content-Type", "application/json");
-        return client.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body.encode())).build(), HttpResponse.BodyHandlers.ofString());
+        return request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(body.encode())).build();
     }
 
     private static JsonObject expect(int status, HttpResponse<String> response) {

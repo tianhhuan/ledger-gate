@@ -1,6 +1,7 @@
 package io.adminplatform.security;
 
 import io.adminplatform.api.ApiException;
+import io.adminplatform.infra.RedisScript;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.Command;
@@ -16,7 +17,7 @@ import javax.imageio.ImageIO;
 
 final class LoginGuards {
     private static final int CAPTCHA_TTL = 120;
-    private static final String LIMIT = """
+    private static final RedisScript LIMIT = RedisScript.of("login-guards-limit", """
             local exceeded = 0
             for i, key in ipairs(KEYS) do
                 local count = redis.call('INCR', key)
@@ -24,14 +25,14 @@ final class LoginGuards {
                 if count > tonumber(ARGV[i+1]) then exceeded = 1 end
             end
             return exceeded
-            """;
-    private static final String CONSUME = """
+            """);
+    private static final RedisScript CONSUME = RedisScript.of("login-guards-consume", """
             local value = redis.call('GET', KEYS[1])
             if not value then return 0 end
             redis.call('DEL', KEYS[1])
             if value == ARGV[1] then return 1 end
             return 0
-            """;
+            """);
     private final RedisStore redis;
     private final CryptoWorkers workers;
 

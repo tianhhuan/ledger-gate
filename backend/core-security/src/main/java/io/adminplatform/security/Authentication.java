@@ -9,6 +9,7 @@ import io.adminplatform.api.AuthCommands.Refresh;
 import io.adminplatform.api.AuthCommands.Tokens;
 import io.adminplatform.api.IdentityDirectory;
 import io.adminplatform.runtime.AppConfig;
+import io.adminplatform.infra.RedisScript;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -29,10 +30,10 @@ public final class Authentication {
     private static final String ALGORITHM = "HS256";
     private static final String DUMMY_HASH = "$2b$12$PxGvV8xZOc/Kx7T6CzCSAudGaLHL2wcn.MRzgqg3Rj.WgkA8gR.3G";
     private static final int TICKET_TTL = 30;
-    private static final String TAKE_TICKET = """
+    private static final RedisScript TAKE_TICKET = RedisScript.of("auth-take-ticket", """
             if redis.call('GET', KEYS[1]) ~= ARGV[1] or redis.call('EXISTS', KEYS[2]) == 0 then return 0 end
             return redis.call('DEL', KEYS[1])
-            """;
+            """);
 
     private final JWTAuth jwt;
     private final Sessions sessions;

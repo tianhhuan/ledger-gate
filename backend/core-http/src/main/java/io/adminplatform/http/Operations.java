@@ -90,6 +90,7 @@ public final class Operations {
                     .compose(list -> users.visibleSessionUsers(actor, list.stream().map(Sessions.Session::userId).distinct().toList())
                             .map(visible -> summary.put("onlineSessionCount", list.stream()
                                     .filter(session -> visible.contains(session.userId())).count()))));
+            case "getDashboardActivity" -> dashboard.activity(actor, param(params, "tz"));
             case "listUsers" -> users.list(actor, page);
             case "createUser" -> workers.hash(body.text("password"))
                     .compose(hash -> auth.changeRbac(() -> users.save(actor, null, body, hash)));

@@ -4,6 +4,7 @@ import io.adminplatform.api.ApiException;
 import io.adminplatform.api.AuthCommands.Client;
 import io.adminplatform.api.IdentityDirectory.Credentials;
 import io.adminplatform.runtime.Utc;
+import io.adminplatform.infra.RedisScript;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.Command;
@@ -14,7 +15,7 @@ import java.util.List;
 
 public final class Sessions {
     private static final String INDEX = "sessions:index";
-    private static final String CREATE = """
+    private static final RedisScript CREATE = RedisScript.of("sessions-create", """
             redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[4])
             redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', ARGV[4])
             if ARGV[6] == 'true' then
@@ -30,8 +31,8 @@ public final class Sessions {
             local last = redis.call('ZREVRANGE', KEYS[3], 0, 0, 'WITHSCORES')
             redis.call('PEXPIREAT', KEYS[3], last[2])
             return 1
-            """;
-    private static final String READ = """
+            """);
+    private static final RedisScript READ = RedisScript.of("sessions-read", """
             local raw=redis.call('GET', KEYS[1])
             if not raw then return nil end
             local session=cjson.decode(raw)
@@ -41,8 +42,8 @@ public final class Sessions {
                 redis.call('SET', KEYS[1], raw, 'KEEPTTL')
             end
             return raw
-            """;
-    private static final String ROTATE = """
+            """);
+    private static final RedisScript ROTATE = RedisScript.of("sessions-rotate", """
             local raw=redis.call('GET', KEYS[1])
             if not raw then return nil end
             local session=cjson.decode(raw)
@@ -52,8 +53,8 @@ public final class Sessions {
             raw=cjson.encode(session)
             redis.call('SET', KEYS[1], raw, 'KEEPTTL')
             return raw
-            """;
-    private static final String REVOKE = """
+            """);
+    private static final RedisScript REVOKE = RedisScript.of("sessions-revoke", """
             local raw=redis.call('GET', KEYS[1])
             redis.call('ZREM', KEYS[2], ARGV[1])
             if not raw then return 0 end
@@ -61,16 +62,16 @@ public final class Sessions {
             redis.call('DEL', KEYS[1])
             redis.call('ZREM', ARGV[2] .. session.userId, ARGV[1])
             return 1
-            """;
-    private static final String REVOKE_USER = """
+            """);
+    private static final RedisScript REVOKE_USER = RedisScript.of("sessions-revoke-user", """
             for _, sid in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
                 redis.call('DEL', ARGV[1] .. sid)
                 redis.call('ZREM', KEYS[2], sid)
             end
             redis.call('DEL', KEYS[1])
             return 1
-            """;
-    private static final String LIST_BATCH = """
+            """);
+    private static final RedisScript LIST_BATCH = RedisScript.of("sessions-list-batch", """
             local ids=redis.call('ZRANGE', KEYS[1], ARGV[1], ARGV[2])
             local data={}
             for _, sid in ipairs(ids) do
@@ -78,7 +79,7 @@ public final class Sessions {
                 if raw then table.insert(data, raw) end
             end
             return {#ids, data}
-            """;
+            """);
     private final RedisStore redis;
     private final boolean single;
 

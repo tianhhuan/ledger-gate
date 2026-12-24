@@ -12,11 +12,15 @@ import io.vertx.sqlclient.Pool;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.SqlClient;
 import io.vertx.sqlclient.SqlConnection;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class RoleRepository {
     private static final String FIELDS = "id,code,name,level,data_scope,description,created_at,updated_at,created_by,updated_by";
+    static final int EXPAND_BATCH_SIZE = 200;
     private final Pool pool;
 
     public RoleRepository(Pool pool) { this.pool = pool; }
@@ -56,19 +60,53 @@ public final class RoleRepository {
     }
 
     private static Future<List<JsonObject>> expandAll(SqlClient conn, List<Row> rows) {
-        var results = new java.util.ArrayList<JsonObject>(rows.size());
+        return expandAll(conn, rows, EXPAND_BATCH_SIZE);
+    }
+
+    static Future<List<JsonObject>> expandAll(SqlClient conn, List<Row> rows, int batchSize) {
+        if (batchSize <= 0) throw new IllegalArgumentException("batchSize must be positive");
+        if (rows.isEmpty()) return Future.succeededFuture(List.of());
+        var items = new LinkedHashMap<String, JsonObject>(rows.size());
+        var roleIds = new ArrayList<String>(rows.size());
+        for (Row row : rows) {
+            JsonObject item = Sql.json(row, FIELDS)
+                    .put("deptIds", new JsonArray())
+                    .put("menuIds", new JsonArray());
+            String id = item.getString("id");
+            items.put(id, item);
+            roleIds.add(id);
+        }
         Future<Void> chain = Future.succeededFuture();
-        for (Row row : rows) chain = chain.compose(ignored -> expand(conn, row).map(results::add).mapEmpty());
-        return chain.map(ignored -> results);
+        for (int start = 0; start < roleIds.size(); start += batchSize) {
+            List<String> batch = roleIds.subList(start, Math.min(start + batchSize, roleIds.size()));
+            chain = chain.compose(ignored -> loadBatchAssociations(conn, items, batch));
+        }
+        return chain.map(ignored -> List.copyOf(items.values()));
+    }
+
+    private static Future<Void> loadBatchAssociations(SqlClient conn, Map<String, JsonObject> items, List<String> batch) {
+        var deptFilter = new Sql.Filter().ids("role_id", batch);
+        var menuFilter = new Sql.Filter().ids("role_id", batch);
+        return Sql.query(conn, "SELECT role_id,dept_id FROM sys_role_dept" + deptFilter.where() + " ORDER BY role_id,dept_id",
+                        deptFilter.args())
+                .compose(depts -> {
+                    depts.forEach(row -> addAssociation(items, row, "dept_id", "deptIds"));
+                    return Sql.query(conn, "SELECT role_id,menu_id FROM sys_role_menu" + menuFilter.where() + " ORDER BY role_id,menu_id",
+                            menuFilter.args());
+                })
+                .map(menus -> {
+                    menus.forEach(row -> addAssociation(items, row, "menu_id", "menuIds"));
+                    return null;
+                });
+    }
+
+    private static void addAssociation(Map<String, JsonObject> items, Row row, String column, String field) {
+        JsonObject item = items.get(Sql.text(row, "role_id"));
+        if (item != null) item.getJsonArray(field).add(Sql.text(row, column));
     }
 
     private static Future<JsonObject> expand(SqlClient conn, Row row) {
-        String id = Sql.text(row, "id");
-        return Sql.query(conn, "SELECT dept_id FROM sys_role_dept WHERE role_id=? ORDER BY dept_id", Sql.id(id))
-                .compose(depts -> Sql.query(conn, "SELECT menu_id FROM sys_role_menu WHERE role_id=? ORDER BY menu_id", Sql.id(id))
-                        .map(menus -> Sql.json(row, FIELDS)
-                                .put("deptIds", new JsonArray(Sql.map(depts, d -> Sql.text(d, "dept_id"))))
-                                .put("menuIds", new JsonArray(Sql.map(menus, m -> Sql.text(m, "menu_id"))))));
+        return expandAll(conn, List.of(row)).map(List::getFirst);
     }
 
     static List<String> ids(JsonObject json, String field) {
