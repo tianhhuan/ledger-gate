@@ -12,11 +12,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class ClasspathMigrationCatalogTest {
     @Test
-    void listsOrderedV001ThroughV014MatchingRepositoryFiles(@TempDir Path exportDir) throws Exception {
+    void listsOrderedV001ThroughV016MatchingRepositoryFiles(@TempDir Path exportDir) throws Exception {
         List<String> migrations = ClasspathMigrationCatalog.listBaseMigrations();
-        assertEquals(14, migrations.size());
+        assertEquals(16, migrations.size());
         assertTrue(migrations.getFirst().startsWith("V001__"));
-        assertTrue(migrations.getLast().startsWith("V014__"));
+        assertTrue(migrations.getLast().startsWith("V016__"));
 
         Path repoMigrationsDir = locateRepoRoot().resolve("db/migrations");
         List<String> repoFiles;
@@ -38,7 +38,7 @@ final class ClasspathMigrationCatalogTest {
         }
 
         List<Path> exported = ClasspathMigrationCatalog.exportBaseMigrations(exportDir);
-        assertEquals(14, exported.size());
+        assertEquals(16, exported.size());
         for (String filename : migrations) {
             Path targetFile = exportDir.resolve(filename);
             assertTrue(Files.isRegularFile(targetFile));

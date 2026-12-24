@@ -113,6 +113,40 @@ public final class GwLedgerBridge {
         return ready().compose(ignored -> deptBudget(deptId, month)).compose(account -> monthlySnapshot(account.id(), 2));
     }
 
+    public Future<Map<Long, String>> getDeptMonthlyLimits(Pool pool, List<Long> deptIds, YearMonth month) {
+        if (deptIds.isEmpty()) return Future.succeededFuture(Map.of());
+        var codeToDept = new java.util.HashMap<String, Long>(deptIds.size());
+        var params = new ArrayList<Object>(deptIds.size() + 1);
+        params.add(LEDGER);
+        for (Long deptId : deptIds) {
+            String code = accountCode(deptId, month);
+            codeToDept.put(code, deptId);
+            params.add(code);
+        }
+        String marks = String.join(",", java.util.Collections.nCopies(deptIds.size(), "?"));
+        String sql = """
+                SELECT a.account_code,
+                       CAST(COALESCE(SUM(CASE
+                           WHEN t.tx_type = 'GRANT' THEN CASE WHEN e.direction = 'CREDIT' THEN e.amount ELSE -e.amount END
+                           WHEN t.tx_type = 'REVERSAL' AND orig.tx_type = 'GRANT' THEN CASE WHEN e.direction = 'CREDIT' THEN e.amount ELSE -e.amount END
+                           ELSE 0
+                       END), 0) AS CHAR) AS limit_sum
+                FROM ledger_account a
+                LEFT JOIN ledger_entry e ON e.account_id = a.id AND e.ledger_code = a.ledger_code
+                LEFT JOIN ledger_tx t ON t.id = e.tx_id AND t.tx_type IN ('GRANT', 'REVERSAL')
+                LEFT JOIN ledger_tx orig ON orig.id = t.reversal_of_tx_id
+                WHERE a.ledger_code = ? AND a.account_code IN (""" + marks + ") GROUP BY a.account_code";
+        return pool.preparedQuery(sql).execute(Tuple.from(params)).map(rows -> {
+            var limits = new java.util.HashMap<Long, String>(deptIds.size());
+            for (Long deptId : deptIds) limits.put(deptId, "0");
+            for (Row row : rows) {
+                Long deptId = codeToDept.get(row.getString("account_code"));
+                if (deptId != null) limits.put(deptId, row.getString("limit_sum"));
+            }
+            return Map.copyOf(limits);
+        });
+    }
+
     private Future<MonthlySnapshot> monthlySnapshot(long accountId, int retries) {
         return ledger.accounts().listAccountEntries(LEDGER, accountId, 1, 100).compose(first ->
                 sumGrants(accountId, first, first.total(), BigInteger.ZERO).compose(limit ->

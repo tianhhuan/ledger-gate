@@ -159,21 +159,14 @@ final class GwSnapshotManager {
         }).compose(rows -> vertx.executeBlocking(() -> build(rows), false))
                 .compose(loaded -> {
                     var distinctDepts = loaded.deptIds().stream().distinct().toList();
-                    var limits = new HashMap<Long, String>();
-                    // Load sequentially so constrained connection pools (e.g. maxSize=1) never starve or interleave.
-                    Future<Void> chain = Future.succeededFuture();
-                    for (Long id : distinctDepts) {
-                        chain = chain.compose(ignored -> {
-                            if (stopped) return Future.succeededFuture();
-                            return ledger.getDeptMonthlySnapshot(id, month).map(snapshot -> {
-                                limits.put(id, snapshot.budgetLimitNanoUsd());
-                                return (Void) null;
-                            });
-                        });
+                    if (stopped || distinctDepts.isEmpty()) {
+                        return Future.succeededFuture(new GwConfigSnapshot(
+                                month, loaded.routes(), loaded.targets(), loaded.keys(), loaded.policies(),
+                                Map.of(), loaded.projects(), loaded.providers(), loaded.secondaryKeys()));
                     }
-                    return chain.map(ignored -> new GwConfigSnapshot(
+                    return ledger.getDeptMonthlyLimits(pool, distinctDepts, month).map(limits -> new GwConfigSnapshot(
                             month, loaded.routes(), loaded.targets(), loaded.keys(), loaded.policies(),
-                            Map.copyOf(limits), loaded.projects(), loaded.providers(), loaded.secondaryKeys()));
+                            limits, loaded.projects(), loaded.providers(), loaded.secondaryKeys()));
                 });
     }
 

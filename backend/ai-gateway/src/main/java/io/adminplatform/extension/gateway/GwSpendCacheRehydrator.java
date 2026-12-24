@@ -15,10 +15,13 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-final class GwSpendCacheRehydrator {
+public final class GwSpendCacheRehydrator {
     private static final DateTimeFormatter CYCLE = DateTimeFormatter.ofPattern("uuuuMM", Locale.ROOT);
     private static final String MONTH_TTL_SECONDS = "3888000";
 
@@ -27,7 +30,7 @@ final class GwSpendCacheRehydrator {
     private final String prefix;
     private final GwLedgerBridge bridge;
 
-    GwSpendCacheRehydrator(Pool pool, Redis redis, String prefix, GwLedgerBridge bridge) {
+    public GwSpendCacheRehydrator(Pool pool, Redis redis, String prefix, GwLedgerBridge bridge) {
         this.pool = pool;
         this.redis = redis;
         this.prefix = prefix == null ? "" : prefix;
@@ -70,6 +73,97 @@ final class GwSpendCacheRehydrator {
 
     Future<KeySpend> ensureKeySpend(long keyId, YearMonth month) {
         return ensureKeySpend(pool, keyId, month);
+    }
+
+    public Future<Map<Long, KeySpend>> ensureKeySpends(List<Long> keyIds, YearMonth month) {
+        if (keyIds.isEmpty()) return Future.succeededFuture(Map.of());
+        List<Long> uniqueIds = keyIds.stream().distinct().toList();
+        String cycle = month.format(CYCLE);
+        Request mget = Request.cmd(Command.MGET);
+        for (Long keyId : uniqueIds) {
+            mget.arg(keyMonthKey(keyId, cycle)).arg(keyTotalKey(keyId));
+        }
+        return redis.send(mget).compose(resp -> {
+            var resolved = new HashMap<Long, KeySpend>(uniqueIds.size());
+            var missingIds = new ArrayList<Long>();
+            var needMonth = new ArrayList<Long>();
+            var needTotal = new ArrayList<Long>();
+            for (int i = 0; i < uniqueIds.size(); i++) {
+                Long keyId = uniqueIds.get(i);
+                Response m = resp.get(i * 2);
+                Response t = resp.get(i * 2 + 1);
+                if (m != null && t != null) {
+                    resolved.put(keyId, new KeySpend(counter(m), counter(t)));
+                } else {
+                    missingIds.add(keyId);
+                    if (m == null) needMonth.add(keyId);
+                    if (t == null) needTotal.add(keyId);
+                }
+            }
+            if (missingIds.isEmpty()) {
+                return Future.succeededFuture(Map.copyOf(resolved));
+            }
+            LocalDateTime start = month.atDay(1).atStartOfDay();
+            LocalDateTime end = month.plusMonths(1).atDay(1).atStartOfDay();
+            String marks = String.join(",", Collections.nCopies(missingIds.size(), "?"));
+            var params = new ArrayList<Object>(2 + missingIds.size() * 2);
+            params.add(start);
+            params.add(end);
+            params.addAll(missingIds);
+            params.addAll(missingIds);
+            return pool.preparedQuery("""
+                    SELECT virtual_key_id,
+                      CAST(COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN billed_nano_usd ELSE 0 END), 0) AS CHAR) AS month_sum,
+                      CAST(COALESCE(SUM(billed_nano_usd), 0) AS CHAR) AS total_sum
+                    FROM (
+                      SELECT virtual_key_id, created_at, billed_nano_usd FROM gw_usage_log WHERE virtual_key_id IN (""" + marks + """
+                    )
+                      UNION ALL
+                      SELECT virtual_key_id, created_at, billed_nano_usd FROM gw_media_job WHERE virtual_key_id IN (""" + marks + """
+                    ) AND billed_nano_usd > 0
+                    ) t GROUP BY virtual_key_id
+                    """).execute(Tuple.from(params)).compose(rows -> {
+                var monthSums = new HashMap<Long, String>(missingIds.size());
+                var totalSums = new HashMap<Long, String>(missingIds.size());
+                for (Row row : rows) {
+                    long id = row.getLong("virtual_key_id");
+                    monthSums.put(id, row.getString("month_sum"));
+                    totalSums.put(id, row.getString("total_sum"));
+                }
+                List<Future<?>> writes = new ArrayList<>(needMonth.size() + needTotal.size());
+                for (Long id : needMonth) {
+                    writes.add(setNx(keyMonthKey(id, cycle), monthSums.getOrDefault(id, "0"), MONTH_TTL_SECONDS));
+                }
+                for (Long id : needTotal) {
+                    writes.add(setNx(keyTotalKey(id), totalSums.getOrDefault(id, "0"), null));
+                }
+                return Future.all(writes).compose(ignored -> {
+                    Request latestCmd = Request.cmd(Command.MGET);
+                    for (Long id : missingIds) {
+                        latestCmd.arg(keyMonthKey(id, cycle)).arg(keyTotalKey(id));
+                    }
+                    return redis.send(latestCmd).map(latest -> {
+                        for (int i = 0; i < missingIds.size(); i++) {
+                            Long id = missingIds.get(i);
+                            Response lm = latest.get(i * 2);
+                            Response lt = latest.get(i * 2 + 1);
+                            resolved.put(id, new KeySpend(
+                                    lm == null ? monthSums.getOrDefault(id, "0") : counter(lm),
+                                    lt == null ? totalSums.getOrDefault(id, "0") : counter(lt)));
+                        }
+                        return Map.copyOf(resolved);
+                    });
+                });
+            });
+        });
+    }
+
+    private String keyMonthKey(long keyId, String cycle) {
+        return prefix + "gw:spend:key:" + keyId + ":" + cycle;
+    }
+
+    private String keyTotalKey(long keyId) {
+        return prefix + "gw:spend:key:" + keyId + ":total";
     }
 
     Future<KeySpend> ensureKeySpend(SqlClient db, long keyId, YearMonth month) {
@@ -164,5 +258,5 @@ final class GwSpendCacheRehydrator {
         return new BigInteger(value).toString();
     }
 
-    record KeySpend(String currentMonthUsedNanoUsd, String totalUsedNanoUsd) {}
+    public record KeySpend(String currentMonthUsedNanoUsd, String totalUsedNanoUsd) {}
 }

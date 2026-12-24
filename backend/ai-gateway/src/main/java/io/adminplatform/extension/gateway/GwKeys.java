@@ -43,7 +43,7 @@ final class GwKeys {
             scope.filterKeys(filter);
             if (page.filter("deptId") instanceof String dept) filter.where("dept_id=?", id(dept, "deptId"));
             if (page.filter("projectCode") instanceof String projectCode) filter.where("project_code=?", projectCode);
-            return filter.page(pool, page, "gw_virtual_key", "id", this::view);
+            return filter.pageBatch(pool, page, "gw_virtual_key", "id", this::views);
         });
     }
 
@@ -273,6 +273,17 @@ final class GwKeys {
             return new Object[]{name, models, rpm, tpm, concurrentJobs, monthly, total, expires,
                     projectCode, allowProjectOverride ? 1 : 0, routeTypes, cidrs, maxRequests};
         }
+    }
+
+    private Future<java.util.List<JsonObject>> views(java.util.List<Row> rows) {
+        if (rows.isEmpty()) return Future.succeededFuture(java.util.List.of());
+        var keyIds = rows.stream().map(row -> row.getLong("id")).toList();
+        return rehydrator.ensureKeySpends(keyIds, month()).map(spends -> rows.stream().map(row -> {
+            var spend = spends.get(row.getLong("id"));
+            return basicView(row)
+                    .put("currentMonthUsedNanoUsd", spend == null ? "0" : spend.currentMonthUsedNanoUsd())
+                    .put("totalUsedNanoUsd", spend == null ? "0" : spend.totalUsedNanoUsd());
+        }).toList());
     }
 
     private Future<JsonObject> view(Row row) {

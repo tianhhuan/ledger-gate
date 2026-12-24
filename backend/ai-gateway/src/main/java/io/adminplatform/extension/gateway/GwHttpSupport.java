@@ -165,6 +165,15 @@ final class GwHttpSupport {
 
         Future<JsonObject> page(SqlClient db, PageQuery page, String table, String order,
                                 Function<Row, Future<JsonObject>> mapper) {
+            return pageBatch(db, page, table, order, rows -> {
+                var items = new ArrayList<Future<JsonObject>>(rows.size());
+                for (Row row : rows) items.add(mapper.apply(row));
+                return Future.all(items).map(ignored -> items.stream().map(Future::result).toList());
+            });
+        }
+
+        Future<JsonObject> pageBatch(SqlClient db, PageQuery page, String table, String order,
+                                     Function<List<Row>, Future<List<JsonObject>>> batchMapper) {
             String from = " FROM " + table + (clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses));
             var args = new ArrayList<>(values);
             args.add(page.pageSize());
@@ -174,9 +183,9 @@ final class GwHttpSupport {
                 if (page.offset() >= total) return Future.succeededFuture(page.result(List.of(), total));
                 return sql(db, "SELECT *" + from + " ORDER BY " + order + " LIMIT ? OFFSET ?", args.toArray())
                         .compose(rows -> {
-                            var items = new ArrayList<Future<JsonObject>>();
-                            for (Row row : rows) items.add(mapper.apply(row));
-                            return Future.all(items).map(result -> page.result(items.stream().map(Future::result).toList(), total));
+                            var list = new ArrayList<Row>();
+                            for (Row row : rows) list.add(row);
+                            return batchMapper.apply(list).map(mapped -> page.result(mapped, total));
                         });
             });
         }
