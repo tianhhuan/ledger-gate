@@ -11,6 +11,7 @@ import io.vertx.sqlclient.RowSet;
 import io.vertx.sqlclient.SqlClient;
 import io.vertx.sqlclient.Tuple;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -44,6 +45,8 @@ final class Sql {
     }
 
     static Object id(String id) { return id == null ? null : new BigDecimal(id); }
+
+    static LocalDateTime utc(String value) { return LocalDateTime.ofInstant(Instant.parse(value), ZoneOffset.UTC); }
     static String text(Row row, String key) {
         Object value = row.getValue(key);
         return value == null ? null : value.toString();
@@ -130,6 +133,16 @@ final class Sql {
             String pattern = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
             return add(String.join(" OR ", Arrays.stream(columns).map(c -> c + " LIKE ? ESCAPE '!'").toList()),
                     java.util.Collections.nCopies(columns.length, pattern).toArray());
+        }
+
+        // Case-insensitive, accent-sensitive substring match for action operationIds, with
+        // LIKE metacharacters escaped. The explicit collation is applied only to this comparison;
+        // it is not a claim of general Unicode equivalence with JS toLowerCase().includes().
+        Filter contains(String column, String value) {
+            if (value == null) return this;
+            String pattern = "%" + value.toLowerCase(java.util.Locale.ROOT).replace("!", "!!")
+                    .replace("%", "!%").replace("_", "!_") + "%";
+            return add("LOWER(" + column + ") COLLATE utf8mb4_0900_as_cs LIKE ? COLLATE utf8mb4_0900_as_cs ESCAPE '!'", pattern);
         }
 
         String where() { return clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses); }

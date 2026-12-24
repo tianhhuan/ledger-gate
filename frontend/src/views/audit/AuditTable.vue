@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { h, ref, watch } from 'vue'
 import type { ColumnDef } from '@tanstack/vue-table'
-import { z } from 'zod'
 import { monitorApi } from '@/api/monitor'
 import { profileApi } from '@/api/profile'
 import type { Schema } from '@/api/types'
-import { collectPages, paginate } from '@/composables/useAdminData'
 import { usePagedTable } from '@/composables/usePagedTable'
 import { stringFilter, useTableQuery } from '@/composables/useTableQuery'
-import { actions, auditBadge, auditStatus, dateBoundary, fieldClass, idOf, localTime, timeColumn } from '@/lib/admin'
+import { auditListLoader } from '@/lib/listQuery'
+import { actions, auditBadge, fieldClass, idOf, localTime, timeColumn } from '@/lib/admin'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import Input from '@/components/ui/input/Input.vue'
 import FilterBar from '@/components/shared/FilterBar.vue'
@@ -22,17 +21,9 @@ type Audit = Schema<'AuditLog'>
 const query = useTableQuery({
   keyword: stringFilter, module: stringFilter, action: stringFilter, actorUserId: stringFilter, status: stringFilter, from: stringFilter, to: stringFilter,
 })
-const { props: table, sorting, draft, refresh, error } = usePagedTable(query, async ({ module, action, actorUserId, status, from, to, ...params }, signal) => {
-  const common = { ...params, status: auditStatus(status) }
-  if (props.personal) return profileApi.audit(common, signal)
-  const filters = {
-    ...common, module, actorUserId: z.string().regex(/^[1-9][0-9]{0,19}$/).safeParse(actorUserId).data,
-    from: dateBoundary(from), to: dateBoundary(to, true),
-  }
-  if (!action) return monitorApi.audit(filters, signal)
-  const rows = await collectPages(page => monitorApi.audit({ ...filters, page, pageSize: 100, keyword: filters.keyword ?? action }, signal))
-  return paginate(rows.filter(row => row.action.toLowerCase().includes(action.toLowerCase())), params.page, params.pageSize)
-})
+const load = auditListLoader(monitorApi.audit, profileApi.audit)
+const { props: table, sorting, draft, refresh, error } = usePagedTable(query,
+  (filters, signal) => load(filters, !!props.personal, signal))
 watch(() => props.revision, refresh)
 const keyword = ref('')
 const module = ref('')

@@ -8,12 +8,13 @@ import { rolesApi } from '@/api/roles'
 import { usersApi } from '@/api/users'
 import type { Schema } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { collectPages, paginate, useAdminData } from '@/composables/useAdminData'
+import { useAdminData } from '@/composables/useAdminData'
 import { contactFields, password, requiredText, useEditor } from '@/composables/useEditor'
 import { usePagedTable } from '@/composables/usePagedTable'
 import { usePermission } from '@/composables/usePermission'
 import { stringFilter, useTableQuery } from '@/composables/useTableQuery'
-import { actions, dateBoundary, destructive, enabledBadge, enabledFilter, fieldClass, filterTree, flattenTree, idOf, runAction, timeColumn, treeOptions } from '@/lib/admin'
+import { userListLoader } from '@/lib/listQuery'
+import { actions, destructive, enabledBadge, fieldClass, filterTree, flattenTree, idOf, runAction, timeColumn, treeOptions } from '@/lib/admin'
 import { Button } from '@/components/ui/button'
 import Checkbox from '@/components/ui/checkbox/Checkbox.vue'
 import Input from '@/components/ui/input/Input.vue'
@@ -35,14 +36,7 @@ const auth = useAuthStore()
 const { can } = usePermission()
 const read = 'sys:user:read'
 const query = useTableQuery({ keyword: stringFilter, enabled: stringFilter, deptId: stringFilter, from: stringFilter, to: stringFilter })
-const { props: table, sorting, error, refresh, draft } = usePagedTable(query, async ({ enabled, from, to, ...params }, signal) => {
-  const filters = { ...params, enabled: enabledFilter(enabled) }
-  const start = dateBoundary(from)
-  const end = dateBoundary(to, true)
-  if (!start && !end) return usersApi.list(filters, signal)
-  const users = await collectPages(page => usersApi.list({ ...filters, page, pageSize: 100 }, signal))
-  return paginate(users.filter(user => (!start || user.createdAt >= start) && (!end || user.createdAt < end)), params.page, params.pageSize)
-}, () => can(read))
+const { props: table, sorting, error, refresh, draft } = usePagedTable(query, userListLoader(usersApi.list), () => can(read))
 const depts = useAdminData(null, deptsApi.tree, () => can('sys:dept:read'))
 const roles = useAdminData(null, rolesApi.options, () => can('sys:role:read'))
 const deptSearch = ref('')

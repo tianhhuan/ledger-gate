@@ -9,10 +9,12 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.Command;
 import io.vertx.redis.client.Request;
+import io.vertx.sqlclient.Tuple;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -22,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -478,6 +481,178 @@ final class PlatformHttpTest {
 
     private HttpResponse<String> getFrom(int port, String path, String token) throws Exception {
         return http.send(request(port, "GET", path, null, token, null), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test @Order(9) void listFiltersArePushedToServerWithoutChangingScope() throws Exception {
+        clearLoginLimits();
+        access = login("admin", env.seedPassword).getString("accessToken");
+        String before = "filter_boundary_a";
+        String boundary = "filter_boundary_b";
+        String after = "filter_boundary_c";
+        String a = createUser(before, null);
+        String b = createUser(boundary, null);
+        String c = createUser(after, null);
+        String dept = id(ok("createDept", ROOT + "/depts", object("name", "Filter Dept")));
+        String inDept = createUser("filter_boundary_dept", dept);
+        String scopeRole = id(ok("createRole", ROOT + "/roles", object("code", "FILTER_SELF", "name", "Filter Self",
+                "level", 199, "dataScope", "SELF")));
+        String userRead = env.sqlString("SELECT id FROM sys_menu WHERE permission='sys:user:read'");
+        ok("assignRoleMenus", ROOT + "/roles/" + scopeRole + "/menus", object("menuIds", new JsonArray().add(userRead)));
+        String self = createUser("filter_scope_self", null, scopeRole);
+
+        setCreatedAt(a, LocalDateTime.of(2030, 1, 1, 0, 0));
+        setCreatedAt(b, LocalDateTime.of(2030, 2, 1, 0, 0));
+        setCreatedAt(c, LocalDateTime.of(2030, 3, 1, 0, 0));
+        setCreatedAt(inDept, LocalDateTime.of(2030, 4, 1, 0, 0));
+        setCreatedAt(self, LocalDateTime.of(2030, 4, 15, 0, 0));
+
+        String range = "from=2030-01-01T00:00:00.000Z&to=2030-03-01T00:00:00.000Z";
+        var halfOpen = json(ok("listUsers", ROOT + "/users?" + range + "&pageSize=100&sort=createdAt"));
+        assertEquals(2, halfOpen.getLong("total"));
+        assertEquals(List.of(a, b), halfOpen.getJsonArray("items").stream().map(JsonObject.class::cast)
+                .map(row -> row.getString("id")).toList());
+
+        String smallPages = "from=2030-01-01T00:00:00.000Z&to=2030-03-01T00:00:00.000Z&sort=createdAt&pageSize=1";
+        var firstPage = json(ok("listUsers", ROOT + "/users?" + smallPages + "&page=1"));
+        assertEquals(2, firstPage.getLong("total"));
+        assertEquals(1, firstPage.getJsonArray("items").size());
+        assertEquals(a, firstPage.getJsonArray("items").getJsonObject(0).getString("id"));
+        var secondPage = json(ok("listUsers", ROOT + "/users?" + smallPages + "&page=2"));
+        assertEquals(2, secondPage.getLong("total"));
+        assertEquals(1, secondPage.getJsonArray("items").size());
+        assertEquals(b, secondPage.getJsonArray("items").getJsonObject(0).getString("id"));
+        var beyond = json(ok("listUsers", ROOT + "/users?" + smallPages + "&page=9"));
+        assertEquals(2, beyond.getLong("total"));
+        assertTrue(beyond.getJsonArray("items").isEmpty());
+
+        var emptyRange = json(ok("listUsers", ROOT + "/users?from=2030-01-01T00:00:00.000Z&to=2030-01-01T00:00:00.000Z"));
+        assertEquals(0, emptyRange.getLong("total"));
+        var utcShift = json(ok("listUsers", ROOT + "/users?from=2030-01-01T08:00:00.000Z&to=2030-05-01T00:00:00.000Z&pageSize=100"));
+        assertEquals(4, utcShift.getLong("total"));
+
+        var keyword = json(ok("listUsers", ROOT + "/users?from=2030-01-01T00:00:00.000Z&to=2030-05-01T00:00:00.000Z&keyword=filter_boundary_b"));
+        assertEquals(1, keyword.getLong("total"));
+        assertEquals(b, keyword.getJsonArray("items").getJsonObject(0).getString("id"));
+        var department = json(ok("listUsers", ROOT + "/users?deptId=" + dept + "&from=2030-01-01T00:00:00.000Z&to=2030-05-01T00:00:00.000Z"));
+        assertEquals(1, department.getLong("total"));
+        assertEquals(inDept, department.getJsonArray("items").getJsonObject(0).getString("id"));
+
+        ok("setUserStatus", ROOT + "/users/" + b + "/status", object("enabled", false));
+        var disabled = json(ok("listUsers", ROOT + "/users?enabled=false&from=2030-01-01T00:00:00.000Z&to=2030-05-01T00:00:00.000Z"));
+        assertEquals(1, disabled.getLong("total"));
+        assertEquals(b, disabled.getJsonArray("items").getJsonObject(0).getString("id"));
+        ok("setUserStatus", ROOT + "/users/" + b + "/status", object("enabled", true));
+
+        clearLoginLimits();
+        String selfToken = login("filter_scope_self", USER_PASSWORD).getString("accessToken");
+        var selfPage = json(ok("listUsers", ROOT + "/users?from=2030-01-01T00:00:00.000Z&to=2030-05-01T00:00:00.000Z", null, selfToken));
+        assertEquals(1, selfPage.getLong("total"));
+        assertEquals(self, selfPage.getJsonArray("items").getJsonObject(0).getString("id"));
+
+        String deptPeer = createUser("filter_scope_dept", dept, scopeRole);
+        setCreatedAt(deptPeer, LocalDateTime.of(2030, 4, 20, 0, 0));
+        String childDept = id(ok("createDept", ROOT + "/depts",
+                object("name", "Filter Child", "parentId", dept)));
+        String childUser = createUser("filter_scope_child", childDept);
+        setCreatedAt(childUser, LocalDateTime.of(2030, 4, 25, 0, 0));
+        clearLoginLimits();
+        String deptToken = login("filter_scope_dept", USER_PASSWORD).getString("accessToken");
+        String wideRange = "from=2030-01-01T00:00:00.000Z&to=2030-05-01T00:00:00.000Z&pageSize=100";
+        ok("updateRole", ROOT + "/roles/" + scopeRole, object("dataScope", "DEPT"));
+        var deptPage = json(ok("listUsers", ROOT + "/users?" + wideRange, null, deptToken));
+        assertEquals(2, deptPage.getLong("total"));
+        assertEquals(Set.of(inDept, deptPeer), deptPage.getJsonArray("items").stream()
+                .map(JsonObject.class::cast).map(row -> row.getString("id")).collect(Collectors.toSet()));
+        ok("updateRole", ROOT + "/roles/" + scopeRole,
+                object("dataScope", "CUSTOM", "deptIds", new JsonArray().add(dept)));
+        var customPage = json(ok("listUsers", ROOT + "/users?" + wideRange, null, deptToken));
+        assertEquals(3, customPage.getLong("total"));
+        assertEquals(Set.of(inDept, deptPeer, childUser), customPage.getJsonArray("items").stream()
+                .map(JsonObject.class::cast).map(row -> row.getString("id")).collect(Collectors.toSet()));
+
+        var auditRange = "&from=2030-06-01T00:00:00.000Z&to=2030-07-01T00:00:00.000Z&pageSize=100";
+        String adminId = env.sqlString("SELECT id FROM sys_user WHERE username='admin'");
+        insertAudit("CrEaTe_User", "kw_match", null, "req-filter-1", LocalDateTime.of(2030, 6, 1, 0, 0));
+        insertAudit("create%User", "no_match", null, "req-filter-2", LocalDateTime.of(2030, 6, 1, 0, 0));
+        insertAudit("create!User", "no_match", null, "req-filter-3", LocalDateTime.of(2030, 6, 1, 0, 0));
+        insertAudit("deleteUser", "kw_match", null, "req-filter-4", LocalDateTime.of(2030, 6, 1, 0, 0));
+        insertAudit("personaloNly", "kw_match", adminId, "req-filter-5", LocalDateTime.of(2030, 6, 1, 0, 0));
+        insertAudit("createUser", "no_match", null, "req-filter-6", LocalDateTime.of(2030, 6, 1, 0, 0));
+
+        var byAction = json(ok("listAuditLogs", ROOT + "/audit-logs?action=cReAtE_uSeR" + auditRange));
+        assertEquals(1, byAction.getLong("total"));
+        assertEquals("CrEaTe_User", byAction.getJsonArray("items").getJsonObject(0).getString("action"));
+        var caseInsensitive = json(ok("listAuditLogs", ROOT + "/audit-logs?action=CREATEUSER" + auditRange));
+        assertEquals(1, caseInsensitive.getLong("total"));
+        assertEquals("createUser", caseInsensitive.getJsonArray("items").getJsonObject(0).getString("action"));
+        assertEquals(0, json(ok("listAuditLogs", ROOT + "/audit-logs?action=créate" + auditRange)).getLong("total"));
+        assertEquals(1, json(ok("listAuditLogs", ROOT + "/audit-logs?action=%25" + auditRange)).getLong("total"));
+        assertEquals(1, json(ok("listAuditLogs", ROOT + "/audit-logs?action=_" + auditRange)).getLong("total"));
+        assertEquals(1, json(ok("listAuditLogs", ROOT + "/audit-logs?action=!" + auditRange)).getLong("total"));
+        var combined = json(ok("listAuditLogs", ROOT + "/audit-logs?keyword=kw_match&action=create" + auditRange));
+        assertEquals(1, combined.getLong("total"));
+        assertEquals("CrEaTe_User", combined.getJsonArray("items").getJsonObject(0).getString("action"));
+        assertEquals(0, json(ok("listAuditLogs", ROOT + "/audit-logs?action=no-such-action" + auditRange)).getLong("total"));
+
+        var rawIds = new ArrayList<String>();
+        for (String request : List.of("req-filter-1", "req-filter-2", "req-filter-3", "req-filter-6"))
+            rawIds.add(env.sqlString("SELECT id FROM sys_audit_log WHERE request_id='" + request + "'"));
+        List<String> matchingIds = rawIds.stream()
+                .sorted((left, right) -> new java.math.BigInteger(left).compareTo(new java.math.BigInteger(right))).toList();
+        String auditPages = "&from=2030-06-01T00:00:00.000Z&to=2030-07-01T00:00:00.000Z&action=create&sort=createdAt&pageSize=1";
+        var walkedIds = new ArrayList<String>();
+        for (int page = 1; page <= matchingIds.size(); page++) {
+            var auditPage = json(ok("listAuditLogs", ROOT + "/audit-logs?" + auditPages + "&page=" + page));
+            assertEquals(4, auditPage.getLong("total"));
+            assertEquals(1, auditPage.getJsonArray("items").size());
+            walkedIds.add(auditPage.getJsonArray("items").getJsonObject(0).getString("id"));
+        }
+        assertEquals(matchingIds, walkedIds);
+        var auditBeyond = json(ok("listAuditLogs", ROOT + "/audit-logs?" + auditPages + "&page=9"));
+        assertEquals(4, auditBeyond.getLong("total"));
+        assertTrue(auditBeyond.getJsonArray("items").isEmpty());
+
+        var personal = json(ok("listMyAuditLogs", ROOT + "/profile/audit-logs?keyword=personaloNly"));
+        assertTrue(personal.getLong("total") >= 1);
+        var spoofed = json(ok("listMyAuditLogs", ROOT + "/profile/audit-logs?keyword=personaloNly&action=create&actorUserId=" + self, null, access));
+        assertEquals(personal.getLong("total"), spoofed.getLong("total"));
+        assertEquals(0, json(ok("listMyAuditLogs", ROOT + "/profile/audit-logs?keyword=personaloNly", null, selfToken)).getLong("total"));
+
+        String tieA = createUser("filter_tie_a", null);
+        String tieB = createUser("filter_tie_b", null);
+        setCreatedAt(tieA, LocalDateTime.of(2030, 8, 1, 0, 0));
+        setCreatedAt(tieB, LocalDateTime.of(2030, 8, 1, 0, 0));
+        String tieRange = "from=2030-08-01T00:00:00.000Z&to=2030-08-02T00:00:00.000Z&sort=createdAt&pageSize=1";
+        var tieFirst = json(ok("listUsers", ROOT + "/users?" + tieRange + "&page=1"));
+        var tieSecond = json(ok("listUsers", ROOT + "/users?" + tieRange + "&page=2"));
+        assertEquals(2, tieFirst.getLong("total"));
+        assertEquals(2, tieSecond.getLong("total"));
+        assertEquals(List.of(tieA, tieB).stream().sorted((left, right) ->
+                        new java.math.BigInteger(left).compareTo(new java.math.BigInteger(right))).toList(),
+                List.of(tieFirst.getJsonArray("items").getJsonObject(0).getString("id"),
+                        tieSecond.getJsonArray("items").getJsonObject(0).getString("id")));
+
+        assertStatus(400, call("GET", ROOT + "/users?from=2030-01-01T00:00:00Z", null, access));
+        assertStatus(400, call("GET", ROOT + "/audit-logs?action=" + "x".repeat(65), null, access));
+    }
+
+    private void clearLoginLimits() throws Exception {
+        var keys = await(env.redis.send(Request.cmd(Command.KEYS).arg(env.prefix + "limit:login-*")));
+        for (Object key : keys) await(env.redis.send(Request.cmd(Command.DEL).arg(key.toString())));
+    }
+
+    private void setCreatedAt(String id, LocalDateTime createdAt) throws Exception {
+        await(env.setup.preparedQuery("UPDATE sys_user SET created_at=? WHERE id=?")
+                .execute(Tuple.of(createdAt, new BigDecimal(id))));
+    }
+
+    private void insertAudit(String action, String actorUsername, String actorId, String requestId, LocalDateTime createdAt) throws Exception {
+        await(env.setup.preparedQuery("""
+                INSERT INTO sys_audit_log (actor_user_id,actor_username,module,action,target_type,target_id,summary,request_id,ip,user_agent,status,duration_ms,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """).execute(Tuple.of(actorId == null ? null : new BigDecimal(actorId), actorUsername,
+                "filter", action, null, null, "synthetic filter row", requestId, "127.0.0.1", "test",
+                "SUCCESS", 1, createdAt)));
     }
 
     private void avatar() throws Exception {

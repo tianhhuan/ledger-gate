@@ -129,6 +129,8 @@ public final class UserRepository implements IdentityDirectory {
     public Future<JsonObject> list(Actor actor, PageQuery page) {
         var filter = scope(actor).eq("dept_id", Sql.id((String) page.filter("deptId")))
                 .eq("enabled", page.filter("enabled")).keyword(page.keyword(), "username", "nickname", "email", "phone");
+        if (page.filter("from") instanceof String start) filter.add("created_at>=?", Sql.utc(start));
+        if (page.filter("to") instanceof String end) filter.add("created_at<?", Sql.utc(end));
         return SqlTransactions.readOnly(pool, conn -> Sql.count(conn, "sys_user", filter)
                 .compose(total -> Sql.pageRows(conn, "sys_user", filter, page, "-createdAt,-id", "username,nickname,createdAt,updatedAt,id")
                         .compose(rows -> expandAll(conn, Sql.map(rows, r -> r)))
