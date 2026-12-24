@@ -40,10 +40,10 @@ final class GwExecutionEngine {
         String fingerprint = GwStickyRouter.fingerprint(exchange);
         exchange.onSuccess = () -> {
             long keyId = exchange.providerKey.id();
-            cooldowns.recordSuccess(keyId);
+            cooldowns.recordSuccess(keyId, exchange.target.model());
             breaker.success(exchange.target.id());
-            if (!cooldowns.isCoolingDown(keyId)) {
-                sticky.bind(fingerprint, exchange.target.id(), keyId, exchange.route.stickyTtlSec());
+            if (!cooldowns.isCoolingDown(keyId, exchange.target.model())) {
+                sticky.bind(fingerprint, exchange.target.id(), keyId, exchange.target.model(), exchange.route.stickyTtlSec());
             }
         };
         attempt(exchange, compatible, new Attempts(), fingerprint, null, true, 0);
@@ -52,6 +52,7 @@ final class GwExecutionEngine {
     private static final class Attempts {
         final Set<Long> targets = new HashSet<>();
         final Set<Long> keys = new HashSet<>();
+        final Set<GwKeyCooldownTracker.ModelKey> models = new HashSet<>();
         int count;
     }
 
@@ -64,7 +65,7 @@ final class GwExecutionEngine {
         GwRouteSelector.Selection selection = null;
         boolean canAttempt = attempts.count < maxAttempts;
         if (previous != null) {
-            if (canAttempt) selection = selector.retryKey(previous, attempts.keys);
+            if (canAttempt) selection = selector.retryKey(previous, attempts.keys, attempts.models);
             if (selection == null) {
                 attempts.targets.add(previous.target().id());
                 releaseProbe(previous);
@@ -72,7 +73,7 @@ final class GwExecutionEngine {
         }
         if (canAttempt && selection == null) {
             var binding = sticky.get(fingerprint);
-            selection = selector.select(targets, attempts.targets, attempts.keys, allowProbe,
+            selection = selector.select(targets, attempts.targets, attempts.keys, attempts.models, allowProbe,
                     exchange.route.routingStrategy(), binding);
             if (binding != null && (selection == null || selection.probe()
                     || selection.target().id() != binding.targetId() || selection.key().id() != binding.providerKeyId())) {
@@ -80,7 +81,12 @@ final class GwExecutionEngine {
             }
         }
         if (selection == null) {
-            if (lastFailure == 0) exchange.error(503, "NO_UPSTREAM", "No upstream target is available");
+            exchange.ctx.put("gw.upstreamBlockedReasons", selector.blockedReasons(targets));
+            long retryAfter = selector.rateLimitRetryAfter(targets);
+            if (retryAfter > 0) exchange.ctx.response().putHeader("Retry-After", Long.toString(retryAfter));
+            if (lastFailure == 0 && retryAfter > 0)
+                exchange.error(429, "UPSTREAM_RATE_LIMITED", "Upstream rate limit exceeded");
+            else if (lastFailure == 0) exchange.error(503, "NO_UPSTREAM", "No upstream target is available");
             else if (lastFailure == 429) exchange.error(429, "UPSTREAM_RATE_LIMITED", "Upstream rate limit exceeded");
             else if (lastFailure == 401 || lastFailure == 403)
                 exchange.error(lastFailure, "UPSTREAM_AUTHORIZATION_FAILED", "Upstream authorization failed");
@@ -133,8 +139,12 @@ final class GwExecutionEngine {
             boolean keyFailure = !exchange.committed && GwKeyCooldownTracker.isKeyFailure(upstreamStatus);
             if (keyFailure) {
                 var error = (GwFastPath.UpstreamError) result.cause();
-                cooldowns.recordFailure(selected.key().id(), upstreamStatus, error.retryAfter);
-                sticky.invalidateKey(selected.key().id());
+                cooldowns.recordFailure(selected.key().id(), target.model(), error.failure, error.retryAfter);
+                if (error.failure.scope() == GwUpstreamFailure.Scope.KEY) sticky.invalidateKey(selected.key().id());
+                else {
+                    sticky.invalidateModel(selected.key().id(), target.model());
+                    attempts.models.add(new GwKeyCooldownTracker.ModelKey(selected.key().id(), target.model()));
+                }
             } else {
                 breaker.failure(target.id());
                 sticky.invalidateTarget(target.id());
@@ -144,7 +154,8 @@ final class GwExecutionEngine {
                 exchange.complete(exchange.ctx.response().getStatusCode(), "UPSTREAM_STREAM_INTERRUPTED");
                 exchange.ctx.response().reset();
             } else {
-                if (keyFailure) attempts.keys.add(selected.key().id());
+                if (keyFailure && ((GwFastPath.UpstreamError) result.cause()).failure.scope() == GwUpstreamFailure.Scope.KEY)
+                    attempts.keys.add(selected.key().id());
                 attempt(exchange, targets, attempts, fingerprint, keyFailure ? selected : null,
                         allowProbe && !selected.probe(), upstreamStatus);
             }

@@ -115,7 +115,9 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
             if (finished.future().isComplete()) return;
             int status = upstream.statusCode();
             if (GwKeyCooldownTracker.isKeyFailure(status) || status >= 500) {
-                fail(new GwFastPath.UpstreamError(status, upstream.getHeader("Retry-After")));
+                if (status >= 500) fail(new GwFastPath.UpstreamError(status));
+                else GwUpstreamFailure.read(upstream, target.provider().id()).onSuccess(failure ->
+                        fail(new GwFastPath.UpstreamError(status, upstream.getHeader("Retry-After"), failure)));
                 return;
             }
             if (status >= 400) {

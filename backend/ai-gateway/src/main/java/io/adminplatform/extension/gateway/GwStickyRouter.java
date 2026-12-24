@@ -14,7 +14,7 @@ import static io.adminplatform.extension.gateway.GwConfigSnapshot.RoutingStrateg
 final class GwStickyRouter {
     private static final int PREFIX_BYTES = 4096;
 
-    record StickyBinding(long targetId, long providerKeyId, long expiresAtEpochMs) {}
+    record StickyBinding(long targetId, long providerKeyId, long expiresAtEpochMs, String upstreamModel) {}
 
     private final LinkedHashMap<String, StickyBinding> bindings = new LinkedHashMap<>(16, 0.75f, true);
     private final Clock clock;
@@ -40,8 +40,12 @@ final class GwStickyRouter {
     }
 
     synchronized void bind(String hash, long targetId, long providerKeyId, int ttlSec) {
+        bind(hash, targetId, providerKeyId, null, ttlSec);
+    }
+
+    synchronized void bind(String hash, long targetId, long providerKeyId, String upstreamModel, int ttlSec) {
         if (hash == null) return;
-        bindings.put(hash, new StickyBinding(targetId, providerKeyId, clock.millis() + ttlSec * 1000L));
+        bindings.put(hash, new StickyBinding(targetId, providerKeyId, clock.millis() + ttlSec * 1000L, upstreamModel));
         if (bindings.size() > capacity) bindings.pollFirstEntry();
     }
 
@@ -51,6 +55,11 @@ final class GwStickyRouter {
 
     synchronized void invalidateKey(long keyId) {
         bindings.values().removeIf(binding -> binding.providerKeyId() == keyId);
+    }
+
+    synchronized void invalidateModel(long keyId, String model) {
+        bindings.values().removeIf(binding -> binding.providerKeyId() == keyId
+                && model.equals(binding.upstreamModel()));
     }
 
     synchronized void invalidateTarget(long targetId) {

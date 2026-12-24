@@ -109,7 +109,7 @@ public final class AiGatewayExtension implements AdminExtension {
             message.reply(true);
         });
         var providers = new GwProviders(pool, web, crypto, epochs, cooldowns);
-        var catalog = new GwCatalog(pool, snapshots::snapshot, cooldowns);
+        var catalog = new GwCatalog(pool, snapshots::snapshot, cooldowns, breaker);
         var approvals = new GwApprovals(pool, redis, redisPrefix, epochs, bridge);
         var projects = new GwProjects(pool, epochs);
         var billing = new GwBilling(pool, bridge);
@@ -142,7 +142,7 @@ public final class AiGatewayExtension implements AdminExtension {
             var reconcile = reconcileService.lastRun();
             return new GwMetricsRegistry.Gauges(breaker.openCount(), cooldowns.coolingCount(), snapshots.loadedEpoch(),
                     loadedAt == null ? 0 : loadedAt.getEpochSecond(), ingestion.sqlQueueSize(), ingestion.redisQueueSize(),
-                    reconcile.status(), reconcile.timestampSeconds());
+                    reconcile.status(), reconcile.timestampSeconds(), cooldowns.modelCoolingCount());
         };
         lifecycleConsumer = vertx.eventBus().consumer(UserLifecycle.ADDRESS, message -> lifecycleChanged(pool, message.body()));
         LOG.info("AiGatewayExtension acquired LedgerFacade and registered {} control-plane operations", handlers.size());

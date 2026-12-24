@@ -29,8 +29,14 @@ final class GwCatalog {
     private final Pool pool;
     private final Supplier<GwConfigSnapshot> snapshots;
     private final GwKeyCooldownTracker cooldowns;
+    private final GwCircuitBreaker breaker;
 
     GwCatalog(Pool pool, Supplier<GwConfigSnapshot> snapshots, GwKeyCooldownTracker cooldowns) {
+        this(pool, snapshots, cooldowns, null);
+    }
+
+    GwCatalog(Pool pool, Supplier<GwConfigSnapshot> snapshots, GwKeyCooldownTracker cooldowns, GwCircuitBreaker breaker) {
+        this.breaker = breaker;
         this.pool = pool;
         this.snapshots = snapshots;
         this.cooldowns = cooldowns;
@@ -123,17 +129,18 @@ final class GwCatalog {
                 })));
     }
 
-    private boolean isAvailable(GwConfigSnapshot snapshot, String modelCode) {
+    boolean isAvailable(GwConfigSnapshot snapshot, String modelCode) {
         if (snapshot == null) return false;
         GwConfigSnapshot.Route route = snapshot.routes().get(modelCode);
         if (route == null) return false;
         List<GwConfigSnapshot.Target> targets = snapshot.targets().getOrDefault(route.id(), List.of());
         for (GwConfigSnapshot.Target target : targets) {
+            if (breaker != null && breaker.cooling(target.id(), System.nanoTime())) continue;
             if (!GwUpstreamAdapter.forProtocol(target.provider().protocol()).supports(route.type())) {
                 continue;
             }
             for (GwConfigSnapshot.ProviderKey key : target.provider().keys()) {
-                if (!cooldowns.isCoolingDown(key.id())) {
+                if (!cooldowns.isCoolingDown(key.id(), target.model())) {
                     return true;
                 }
             }

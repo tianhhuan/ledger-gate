@@ -35,7 +35,7 @@ final class GatewayG62Test {
             clock.advance(delay);
         }
         tracker.recordFailure(2, 429, "999");
-        assertEquals(clock.millis() + 300_000, tracker.snapshotState(2).cooldownUntilEpochMs());
+        assertEquals(clock.millis() + 999_000, tracker.snapshotState(2).cooldownUntilEpochMs());
         tracker.recordFailure(1, 401, "1");
         assertEquals(401, tracker.snapshotState(1).lastErrorCode());
         assertEquals(clock.millis() + 300_000, tracker.snapshotState(1).cooldownUntilEpochMs());

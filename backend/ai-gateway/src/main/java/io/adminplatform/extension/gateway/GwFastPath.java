@@ -117,7 +117,9 @@ final class GwFastPath {
             if (finished.future().isComplete()) return;
             int status = upstream.statusCode();
             if (GwKeyCooldownTracker.isKeyFailure(status) || status >= 500) {
-                fail(new UpstreamError(status, upstream.getHeader("Retry-After")));
+                if (status >= 500) fail(new UpstreamError(status));
+                else GwUpstreamFailure.read(upstream, target.provider().id()).onSuccess(failure ->
+                        fail(new UpstreamError(status, upstream.getHeader("Retry-After"), failure)));
                 return;
             }
             String mime = upstream.getHeader("content-type");
@@ -297,13 +299,19 @@ final class GwFastPath {
     static final class UpstreamError extends RuntimeException {
         final int status;
         final String retryAfter;
+        final GwUpstreamFailure failure;
 
         UpstreamError(int status) { this(status, null); }
 
         UpstreamError(int status, String retryAfter) {
+            this(status, retryAfter, GwUpstreamFailure.classify(0, status, null));
+        }
+
+        UpstreamError(int status, String retryAfter, GwUpstreamFailure failure) {
             super("Upstream status " + status);
             this.status = status;
             this.retryAfter = retryAfter;
+            this.failure = failure;
         }
     }
 }

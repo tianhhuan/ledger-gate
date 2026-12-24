@@ -158,7 +158,7 @@ final class GwProviderKeys {
                 .put("weight", row.getInteger("weight")).put("priority", row.getInteger("priority"))
                 .put("enabled", row.getBoolean("enabled")).put("remark", row.getString("remark"))
                 .put("apiKeyMasked", row.getString("api_key_masked")).put("cooldownUntil", until)
-                .put("coolingDown", coolingDown).put("lastErrorCode", state == null ? null : state.lastErrorCode()));
+                .put("modelCooldownCount", cooldowns.modelCoolingCount(keyId)).put("coolingDown", coolingDown).put("lastErrorCode", state == null ? null : state.lastErrorCode()));
     }
 
     private static long providerId(RoutingContext ctx) {

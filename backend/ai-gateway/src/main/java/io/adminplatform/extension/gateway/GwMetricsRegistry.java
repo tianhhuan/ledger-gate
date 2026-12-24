@@ -110,7 +110,13 @@ final class GwMetricsRegistry {
     }
 
     record Gauges(long circuitOpen, long keysCooling, long snapshotEpoch, long snapshotLoadedAt,
-                  long sqlQueue, long redisQueue, int reconcileStatus, long reconcileRunAt) {}
+                  long sqlQueue, long redisQueue, int reconcileStatus, long reconcileRunAt, long modelsCooling) {
+        Gauges(long circuitOpen, long keysCooling, long snapshotEpoch, long snapshotLoadedAt,
+               long sqlQueue, long redisQueue, int reconcileStatus, long reconcileRunAt) {
+            this(circuitOpen, keysCooling, snapshotEpoch, snapshotLoadedAt, sqlQueue, redisQueue,
+                    reconcileStatus, reconcileRunAt, 0);
+        }
+    }
 
     String render(Gauges gauges) {
         var out = new StringBuilder(12_000);
@@ -136,6 +142,7 @@ final class GwMetricsRegistry {
         ttft.render(out, "ttft_seconds", "Time to first token in seconds.");
         gauge(out, "upstream_circuit_open", "Targets with an open circuit.", gauges.circuitOpen());
         gauge(out, "upstream_keys_cooling", "Provider keys in cooldown.", gauges.keysCooling());
+        gauge(out, "upstream_key_models_cooling", "Key and upstream model pairs in cooldown.", gauges.modelsCooling());
         gauge(out, "snapshot_epoch", "Epoch of the loaded gateway snapshot.", gauges.snapshotEpoch());
         gauge(out, "snapshot_last_loaded_timestamp_seconds", "Unix timestamp of the last loaded snapshot.", gauges.snapshotLoadedAt());
         String queue = family(out, "ingestion_queue_size", "Pending usage events by ingestion queue.", "gauge");

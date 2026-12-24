@@ -18,7 +18,7 @@ final class GwMetricsRegistryTest {
         registry.concurrencyInflight.increment();
         registry.recordTtft(100);
         registry.recordTtft(350);
-        String text = registry.render(new GwMetricsRegistry.Gauges(2, 3, 42, 1234, 5, 6, -1, 0));
+        String text = registry.render(new GwMetricsRegistry.Gauges(2, 3, 42, 1234, 5, 6, -1, 0, 7));
 
         assertTrue(text.contains("eladmin_gw_requests_total{route_type=\"chat\",protocol=\"openai\",status_class=\"499\"} 1\n"));
         assertTrue(text.contains("eladmin_gw_policy_rejections_total{reason=\"concurrency_key\"} 1\n"));
@@ -53,7 +53,8 @@ final class GwMetricsRegistryTest {
                 assertTrue(samples.add(sample.group(1)), line);
             }
         }
-        assertEquals(13, families.size());
+        assertEquals(14, families.size());
+        assertTrue(text.contains("eladmin_gw_upstream_key_models_cooling 7\n"));
         assertTrue(text.endsWith("\n"));
     }
 
