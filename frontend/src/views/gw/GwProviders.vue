@@ -73,6 +73,7 @@ const editingProvider = ref<Schema<'GwProvider'> | null>(null)
 const providerForm = ref({
   name: '',
   protocol: 'OPENAI' as Schema<'GwProtocol'>,
+  vendor: 'STANDARD' as Schema<'GwProviderVendor'>,
   baseUrl: '',
   apiKey: '',
   timeoutMs: '30000',
@@ -83,11 +84,18 @@ const providerForm = ref({
   headers: [] as { key: string; value: string }[],
 })
 
+watch(() => providerForm.value.baseUrl, url => {
+  if (!editingProvider.value && url.toLowerCase().includes('openrouter.ai') && providerForm.value.vendor === 'STANDARD') {
+    providerForm.value.vendor = 'OPENROUTER'
+  }
+})
+
 function openCreateProvider() {
   editingProvider.value = null
   providerForm.value = {
     name: '',
     protocol: 'OPENAI',
+    vendor: 'STANDARD',
     baseUrl: '',
     apiKey: '',
     timeoutMs: '30000',
@@ -105,6 +113,7 @@ function openEditProvider(row: Schema<'GwProvider'>) {
   providerForm.value = {
     name: row.name,
     protocol: row.protocol,
+    vendor: row.vendor ?? 'STANDARD',
     baseUrl: row.baseUrl,
     apiKey: '',
     timeoutMs: String(row.timeoutMs),
@@ -130,6 +139,7 @@ async function submitProvider() {
     const body: Body<'gwUpdateProvider'> = {
       name: f.name.trim(),
       protocol: f.protocol,
+      vendor: f.vendor,
       baseUrl: f.baseUrl.trim(),
       injectStreamUsage: f.injectStreamUsage,
       chargeOnSafetyBlock: f.chargeOnSafetyBlock,
@@ -145,6 +155,7 @@ async function submitProvider() {
     const body: Body<'gwCreateProvider'> = {
       name: f.name.trim(),
       protocol: f.protocol,
+      vendor: f.vendor,
       baseUrl: f.baseUrl.trim(),
       injectStreamUsage: f.injectStreamUsage,
       chargeOnSafetyBlock: f.chargeOnSafetyBlock,
@@ -579,6 +590,19 @@ interface TargetDraft {
   overrideReasoningUsd: string
   overrideUnitPriceUsd: string
   overrideTier: ReturnType<typeof tierDraft>
+  showUpstreamParams: boolean
+  orMergePolicy: 'OVERRIDE' | 'DEFAULT_IF_ABSENT'
+  orOrder: string
+  orOnly: string
+  orIgnore: string
+  orSort: '' | 'price' | 'throughput' | 'latency'
+  orDataCollection: '' | 'allow' | 'deny'
+  orAllowFallbacks: 'default' | 'true' | 'false'
+  orRequireParameters: 'default' | 'true' | 'false'
+  orZdr: 'default' | 'true' | 'false'
+  orTransforms: string
+  orExtraJson: string
+  dropClientParams: string
 }
 
 const routeDrawerOpen = ref(false)
@@ -698,6 +722,95 @@ function isProviderAllowedForRoute(protocol: Schema<'GwProtocol'>): boolean {
   return protocol !== 'ANTHROPIC'
 }
 
+function isOpenRouterProvider(providerId: string): boolean {
+  return allProviders.value.find(p => p.id === providerId)?.vendor === 'OPENROUTER'
+}
+
+function parseCsvList(raw: string): string[] {
+  return raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+}
+
+function boolSelectToOptional(val: 'default' | 'true' | 'false'): boolean | undefined {
+  if (val === 'true') return true
+  if (val === 'false') return false
+  return undefined
+}
+
+function optionalToBoolSelect(val: unknown): 'default' | 'true' | 'false' {
+  if (val === true) return 'true'
+  if (val === false) return 'false'
+  return 'default'
+}
+
+function hydrateUpstreamParams(raw?: Schema<'GwTargetUpstreamParams'> | null) {
+  const or = raw?.openrouter
+  const prov = (or?.provider ?? {}) as Record<string, unknown>
+  const knownKeys = new Set(['order', 'only', 'ignore', 'sort', 'data_collection', 'allow_fallbacks', 'require_parameters', 'zdr'])
+  const extra: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(prov)) {
+    if (!knownKeys.has(k)) extra[k] = v
+  }
+  const hasParams = !!raw && Object.keys(raw).length > 0
+  return {
+    showUpstreamParams: hasParams,
+    orMergePolicy: (or?.mergePolicy === 'DEFAULT_IF_ABSENT' ? 'DEFAULT_IF_ABSENT' : 'OVERRIDE') as 'OVERRIDE' | 'DEFAULT_IF_ABSENT',
+    orOrder: Array.isArray(prov.order) ? prov.order.join(', ') : '',
+    orOnly: Array.isArray(prov.only) ? prov.only.join(', ') : '',
+    orIgnore: Array.isArray(prov.ignore) ? prov.ignore.join(', ') : '',
+    orSort: (prov.sort === 'price' || prov.sort === 'throughput' || prov.sort === 'latency' ? prov.sort : '') as '' | 'price' | 'throughput' | 'latency',
+    orDataCollection: (prov.data_collection === 'allow' || prov.data_collection === 'deny' ? prov.data_collection : '') as '' | 'allow' | 'deny',
+    orAllowFallbacks: optionalToBoolSelect(prov.allow_fallbacks),
+    orRequireParameters: optionalToBoolSelect(prov.require_parameters),
+    orZdr: optionalToBoolSelect(prov.zdr),
+    orTransforms: Array.isArray(or?.transforms) ? or.transforms.join(', ') : '',
+    orExtraJson: Object.keys(extra).length > 0 ? JSON.stringify(extra, null, 2) : '',
+    dropClientParams: Array.isArray(raw?.dropClientParams) ? raw.dropClientParams.join(', ') : '',
+  }
+}
+
+function buildUpstreamParams(t: TargetDraft): Schema<'GwTargetUpstreamParams'> | undefined {
+  if (isOpenRouterProvider(t.providerId)) {
+    const providerObj: Record<string, unknown> = {}
+    if (t.orExtraJson.trim()) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(t.orExtraJson)
+      } catch {
+        throw new Error(`目标 ${t.upstreamModel || t.providerId} 的 OpenRouter 扩展 JSON 格式无效`)
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`目标 ${t.upstreamModel || t.providerId} 的 OpenRouter 扩展 JSON 必须为对象`)
+      }
+      Object.assign(providerObj, parsed)
+    }
+    const order = parseCsvList(t.orOrder)
+    const only = parseCsvList(t.orOnly)
+    const ignore = parseCsvList(t.orIgnore)
+    if (order.length) providerObj.order = order
+    if (only.length) providerObj.only = only
+    if (ignore.length) providerObj.ignore = ignore
+    if (t.orSort) providerObj.sort = t.orSort
+    if (t.orDataCollection) providerObj.data_collection = t.orDataCollection
+    const allowFallbacks = boolSelectToOptional(t.orAllowFallbacks)
+    const requireParams = boolSelectToOptional(t.orRequireParameters)
+    const zdr = boolSelectToOptional(t.orZdr)
+    if (allowFallbacks !== undefined) providerObj.allow_fallbacks = allowFallbacks
+    if (requireParams !== undefined) providerObj.require_parameters = requireParams
+    if (zdr !== undefined) providerObj.zdr = zdr
+    const transforms = parseCsvList(t.orTransforms)
+    if (Object.keys(providerObj).length === 0 && transforms.length === 0) return undefined
+    return {
+      openrouter: {
+        mergePolicy: t.orMergePolicy,
+        ...(Object.keys(providerObj).length > 0 ? { provider: providerObj } : {}),
+        ...(transforms.length > 0 ? { transforms } : {}),
+      },
+    }
+  }
+  const dropList = parseCsvList(t.dropClientParams)
+  return dropList.length > 0 ? { dropClientParams: dropList } : undefined
+}
+
 function emptyTarget(): TargetDraft {
   const firstAllowed = allProviders.value.find(p => isProviderAllowedForRoute(p.protocol))
   return {
@@ -714,6 +827,7 @@ function emptyTarget(): TargetDraft {
     overrideReasoningUsd: '',
     overrideUnitPriceUsd: '',
     overrideTier: tierDraft(),
+    ...hydrateUpstreamParams(null),
   }
 }
 
@@ -778,6 +892,7 @@ function openEditRoute(row: Schema<'GwRoute'>) {
         overrideReasoningUsd: nanoUsdPerMillionToUsdInput(ov?.reasoningPriceNanoUsdPerMillionTokens),
         overrideUnitPriceUsd: ov?.pricingConfigJson ? nanoUsdToUsdInput(ov.pricingConfigJson.unitPriceNanoUsd) : '',
         overrideTier: tierDraft(ov?.tieredPricing),
+        ...hydrateUpstreamParams(t.upstreamParams),
       }
     }),
   }
@@ -851,6 +966,13 @@ async function submitRoute() {
         },
       }
     }
+    let upstreamParams: Schema<'GwTargetUpstreamParams'> | undefined
+    try {
+      upstreamParams = buildUpstreamParams(t)
+    } catch (err) {
+      routeFormError.value = err instanceof Error ? err.message : '上游参数配置无效'
+      throw err
+    }
     return {
       providerId: t.providerId,
       upstreamModel: t.upstreamModel.trim(),
@@ -858,6 +980,7 @@ async function submitRoute() {
       weight: Math.max(1, Math.floor(Number(t.weight) || 100)),
       enabled: t.enabled,
       ...(upstreamPricingOverride ? { upstreamPricingOverride } : {}),
+      ...(upstreamParams ? { upstreamParams } : {}),
     }
   })
 
@@ -1065,6 +1188,7 @@ const routeColumns = computed<ColumnDef<Schema<'GwRoute'>>[]>(() => [
               <span class="font-medium">{{ key.label }}</span>
               <code class="text-xs text-muted-foreground">{{ key.apiKeyMasked }}</code>
               <StatusBadge :label="key.enabled ? '启用' : '停用'" :color-tag="key.enabled ? 'success' : undefined" />
+              <StatusBadge v-if="key.modelCooldownCount" :label="`模型冷却 ${key.modelCooldownCount} 项`" color-tag="warning" />
               <StatusBadge v-if="key.coolingDown" :label="`冷却 ${cooldownSeconds(key)} 秒`" color-tag="warning" />
               <span v-if="key.coolingDown && key.lastErrorCode != null" class="text-xs text-muted-foreground">
                 HTTP {{ key.lastErrorCode }}
@@ -1079,7 +1203,7 @@ const routeColumns = computed<ColumnDef<Schema<'GwRoute'>>[]>(() => [
             </p>
             <div class="flex flex-wrap gap-2">
               <Button v-if="canTestProvider" size="sm" variant="outline" :disabled="keyActionPending" @click="probeProviderKey(key)">测试</Button>
-              <Button v-if="canUpdateProvider && key.coolingDown" size="sm" variant="outline" :disabled="keyActionPending" @click="resetKeyCooldown(key)">重置冷却</Button>
+              <Button v-if="canUpdateProvider && (key.coolingDown || key.modelCooldownCount)" size="sm" variant="outline" :disabled="keyActionPending" @click="resetKeyCooldown(key)">重置冷却</Button>
               <Button v-if="canUpdateProvider" size="sm" variant="outline" :disabled="keyActionPending" @click="openKeyEditor(key)">编辑</Button>
               <Button v-if="canUpdateProvider" size="sm" variant="outline" class="text-danger" :disabled="keyActionPending" @click="removeProviderKey(key)">删除</Button>
             </div>
@@ -1120,11 +1244,18 @@ const routeColumns = computed<ColumnDef<Schema<'GwRoute'>>[]>(() => [
           <label class="mb-1 block text-xs font-medium text-muted-foreground">渠道名称</label>
           <Input v-model="providerForm.name" placeholder="例如：OpenAI 官方 / Anthropic 专线" />
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-3 gap-3">
           <div>
             <label class="mb-1 block text-xs font-medium text-muted-foreground">上游协议</label>
             <select v-model="providerForm.protocol" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
               <option v-for="p in gwProtocols" :key="p" :value="p">{{ gwLabel(p) }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-muted-foreground">平台类型</label>
+            <select v-model="providerForm.vendor" class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="STANDARD">标准兼容</option>
+              <option value="OPENROUTER">OpenRouter</option>
             </select>
           </div>
           <div>
@@ -1169,6 +1300,10 @@ const routeColumns = computed<ColumnDef<Schema<'GwRoute'>>[]>(() => [
               <Plus class="size-3.5" /> 添加 Header
             </Button>
           </div>
+          <p class="text-xs text-muted-foreground">
+            聊天请求可将整个值设为 <code>{session.id}</code>（无会话 ID 时省略）或
+            <code>{session.id!}</code>（缺失时返回 400）。例如：X-Upstream-Session-Id → {session.id!}。
+          </p>
           <div v-for="(hRow, idx) in providerForm.headers" :key="idx" class="flex items-center gap-2">
             <Input v-model="hRow.key" placeholder="Header 名称" class="flex-1" />
             <Input v-model="hRow.value" placeholder="Header 值" class="flex-1" />
@@ -1535,13 +1670,116 @@ const routeColumns = computed<ColumnDef<Schema<'GwRoute'>>[]>(() => [
               </div>
             </div>
 
-            <button
-              type="button"
-              class="text-xs text-primary hover:underline"
-              @click="target.showOverride = !target.showOverride"
-            >
-              {{ target.showOverride ? '收起上游采购价覆写' : '+ 配置上游采购价覆写（可选）' }}
-            </button>
+            <div class="flex flex-wrap gap-4">
+              <button
+                type="button"
+                class="text-xs text-primary hover:underline"
+                @click="target.showOverride = !target.showOverride"
+              >
+                {{ target.showOverride ? '收起上游采购价覆写' : '+ 配置上游采购价覆写（可选）' }}
+              </button>
+              <button
+                type="button"
+                class="text-xs text-primary hover:underline"
+                @click="target.showUpstreamParams = !target.showUpstreamParams"
+              >
+                {{
+                  target.showUpstreamParams
+                    ? (isOpenRouterProvider(target.providerId) ? '收起 OpenRouter 路由参数' : '收起平台参数清洗策略')
+                    : (isOpenRouterProvider(target.providerId) ? '+ 配置 OpenRouter 上游路由参数（可选）' : '+ 配置非支持平台丢弃参数（可选）')
+                }}
+              </button>
+            </div>
+
+            <div v-if="target.showUpstreamParams" class="space-y-2.5 rounded-lg bg-muted/50 p-2.5">
+              <template v-if="isOpenRouterProvider(target.providerId)">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">客户端传参冲突策略</label>
+                    <select v-model="target.orMergePolicy" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="OVERRIDE">网关配置覆盖客户端 (OVERRIDE)</option>
+                      <option value="DEFAULT_IF_ABSENT">仅作默认值 (DEFAULT_IF_ABSENT)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">排序偏好 (sort)</label>
+                    <select v-model="target.orSort" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="">默认</option>
+                      <option value="price">价格最低 (price)</option>
+                      <option value="throughput">吞吐最高 (throughput)</option>
+                      <option value="latency">延迟最低 (latency)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">优先渠道 order（逗号分隔）</label>
+                    <Input v-model="target.orOrder" placeholder="Anthropic, Google" />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">仅允许 only（逗号分隔）</label>
+                    <Input v-model="target.orOnly" placeholder="Anthropic" />
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">排除 ignore（逗号分隔）</label>
+                    <Input v-model="target.orIgnore" placeholder="Azure" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-4 gap-2">
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">允许回退 (allow_fallbacks)</label>
+                    <select v-model="target.orAllowFallbacks" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="default">默认</option>
+                      <option value="true">允许 (true)</option>
+                      <option value="false">禁止 (false)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">参数匹配 (require_parameters)</label>
+                    <select v-model="target.orRequireParameters" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="default">默认</option>
+                      <option value="true">严格 (true)</option>
+                      <option value="false">宽松 (false)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">数据留存 (data_collection)</label>
+                    <select v-model="target.orDataCollection" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="">默认</option>
+                      <option value="allow">允许 (allow)</option>
+                      <option value="deny">禁止 (deny)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mb-1 block text-[11px] text-muted-foreground">零数据保留 (zdr)</label>
+                    <select v-model="target.orZdr" class="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
+                      <option value="default">默认</option>
+                      <option value="true">强制 (true)</option>
+                      <option value="false">关闭 (false)</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label class="mb-1 block text-[11px] text-muted-foreground">Transforms（逗号分隔，如 middle-out）</label>
+                  <Input v-model="target.orTransforms" placeholder="middle-out" />
+                </div>
+                <div>
+                  <label class="mb-1 block text-[11px] text-muted-foreground">扩展 provider JSON（可选，如 quantizations / max_price）</label>
+                  <textarea
+                    v-model="target.orExtraJson"
+                    rows="2"
+                    class="w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+                    placeholder='{"quantizations":["fp8"],"max_price":{"prompt":3}}'
+                  />
+                </div>
+              </template>
+              <template v-else>
+                <p class="text-[11px] text-muted-foreground">
+                  当前渠道为标准兼容平台，默认自动丢弃客户端传入的 OpenRouter 专属字段（provider、transforms、models、route）。如需自定义丢弃字段，请在下方填写（逗号分隔）。
+                </p>
+                <Input v-model="target.dropClientParams" placeholder="留空使用默认：provider, transforms, models, route" />
+              </template>
+            </div>
 
             <div v-if="target.showOverride" class="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-2.5">
               <template v-if="routeForm.pricingMode === 'TOKEN'">

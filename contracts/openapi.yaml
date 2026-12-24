@@ -358,7 +358,7 @@ paths:
         - Users
       operationId: listUsers
       summary: 分页查询用户
-      description: keyword 匹配 username、nickname、email 和 phone。sort 支持 username、nickname、createdAt、updatedAt、id，默认
+      description: keyword 匹配 username、nickname、email 和 phone。createdAt 支持半开区间 [from,to) 筛选。sort 支持 username、nickname、createdAt、updatedAt、id，默认
         -createdAt,-id。
       x-permission: sys:user:read
       parameters:
@@ -374,6 +374,16 @@ paths:
           in: query
           schema:
             type: boolean
+        - name: from
+          in: query
+          schema:
+            $ref: '#/components/schemas/UtcTimestamp'
+          description: createdAt 下界，包含。
+        - name: to
+          in: query
+          schema:
+            $ref: '#/components/schemas/UtcTimestamp'
+          description: createdAt 上界，不包含。
       responses:
         '200':
           description: 操作成功。
@@ -1702,7 +1712,7 @@ paths:
         - Audit
       operationId: listAuditLogs
       summary: 分页查询审计日志
-      description: keyword 匹配 actorUsername、module、action 和 summary。sort 支持 createdAt、durationMs、id，默认 -createdAt,-id。
+      description: keyword 匹配 actorUsername、module、action 和 summary；action 独立按大小写不敏感的包含匹配筛选 action 字段。sort 支持 createdAt、durationMs、id，默认 -createdAt,-id。
       x-permission: sys:audit:read
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -1718,6 +1728,12 @@ paths:
           schema:
             type: string
             maxLength: 64
+        - name: action
+          in: query
+          schema:
+            type: string
+            maxLength: 64
+          description: action 按大小写不敏感、区分重音的包含匹配，% 与 _ 按字面字符处理；比较在 action 列局部使用 utf8mb4_0900_as_cs 排序规则，不改变表默认排序规则。
         - name: status
           in: query
           schema:
@@ -9286,7 +9302,13 @@ components:
           anyOf:
             - $ref: '#/components/schemas/UtcTimestamp'
             - type: 'null'
+        modelCooldownCount:
+          description: 正在冷却的实际模型组合数量；不表示整把 Key 不可用。重置操作清除全局和全部模型冷却。
+          type: integer
+          minimum: 0
+          readOnly: true
         coolingDown:
+          description: 仅表示整把 Key 的全局冷却，不包含模型级冷却。
           type: boolean
         lastErrorCode:
           anyOf:
@@ -9864,6 +9886,40 @@ components:
       enum:
         - HOUR
         - DAY
+    GwProviderVendor:
+      type: string
+      enum:
+        - STANDARD
+        - OPENROUTER
+      description: 渠道平台类型。OPENROUTER 支持模型级 provider 路由与扩展参数；STANDARD 等其他平台默认丢弃 OpenRouter 专属参数。
+    GwTargetUpstreamParams:
+      type: object
+      description: 路由目标级上游扩展参数配置（如 OpenRouter 上游 provider 路由或非支持平台的参数丢弃策略）。
+      additionalProperties: true
+      properties:
+        dropClientParams:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: 非 OpenRouter 渠道下需主动丢弃的客户端顶层参数名列表；未配置时默认丢弃 provider/transforms/models/route。
+        openrouter:
+          type: object
+          additionalProperties: true
+          properties:
+            mergePolicy:
+              type: string
+              enum:
+                - OVERRIDE
+                - DEFAULT_IF_ABSENT
+            provider:
+              type: object
+              additionalProperties: true
+            transforms:
+              type: array
+              items:
+                type: string
+                minLength: 1
     GwProvider:
       type: object
       additionalProperties: false
@@ -9901,6 +9957,8 @@ components:
           maxLength: 128
         protocol:
           $ref: '#/components/schemas/GwProtocol'
+        vendor:
+          $ref: '#/components/schemas/GwProviderVendor'
         baseUrl:
           type: string
           minLength: 1
@@ -9963,6 +10021,8 @@ components:
           maxLength: 128
         protocol:
           $ref: '#/components/schemas/GwProtocol'
+        vendor:
+          $ref: '#/components/schemas/GwProviderVendor'
         baseUrl:
           type: string
           minLength: 1
@@ -10017,6 +10077,8 @@ components:
           maxLength: 128
         protocol:
           $ref: '#/components/schemas/GwProtocol'
+        vendor:
+          $ref: '#/components/schemas/GwProviderVendor'
         baseUrl:
           type: string
           minLength: 1
@@ -10194,6 +10256,8 @@ components:
           description: 数值越小越优先，同优先级在可用目标之间按 weight 分配。
         upstreamPricingOverride:
           $ref: '#/components/schemas/GwUpstreamPricingOverride'
+        upstreamParams:
+          $ref: '#/components/schemas/GwTargetUpstreamParams'
         enabled:
           type: boolean
     GwRouteTarget:
@@ -10224,10 +10288,15 @@ components:
           description: 数值越小越优先，同优先级在可用目标之间按 weight 分配。
         upstreamPricingOverride:
           $ref: '#/components/schemas/GwUpstreamPricingOverride'
+        upstreamParams:
+          $ref: '#/components/schemas/GwTargetUpstreamParams'
         enabled:
           type: boolean
         providerProtocol:
           $ref: '#/components/schemas/GwProtocol'
+          readOnly: true
+        providerVendor:
+          $ref: '#/components/schemas/GwProviderVendor'
           readOnly: true
     GwRouteWrite:
       type: object

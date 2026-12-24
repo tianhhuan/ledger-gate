@@ -249,7 +249,7 @@ export interface paths {
         };
         /**
          * 分页查询用户
-         * @description keyword 匹配 username、nickname、email 和 phone。sort 支持 username、nickname、createdAt、updatedAt、id，默认 -createdAt,-id。
+         * @description keyword 匹配 username、nickname、email 和 phone。createdAt 支持半开区间 [from,to) 筛选。sort 支持 username、nickname、createdAt、updatedAt、id，默认 -createdAt,-id。
          */
         get: operations["listUsers"];
         put?: never;
@@ -720,7 +720,7 @@ export interface paths {
         };
         /**
          * 分页查询审计日志
-         * @description keyword 匹配 actorUsername、module、action 和 summary。sort 支持 createdAt、durationMs、id，默认 -createdAt,-id。
+         * @description keyword 匹配 actorUsername、module、action 和 summary；action 独立按大小写不敏感的包含匹配筛选 action 字段。sort 支持 createdAt、durationMs、id，默认 -createdAt,-id。
          */
         get: operations["listAuditLogs"];
         put?: never;
@@ -3390,6 +3390,9 @@ export interface components {
             remark?: string | null;
             readonly apiKeyMasked: string;
             cooldownUntil?: components["schemas"]["UtcTimestamp"] | null;
+            /** @description 正在冷却的实际模型组合数量；不表示整把 Key 不可用。重置操作清除全局和全部模型冷却。 */
+            readonly modelCooldownCount?: number;
+            /** @description 仅表示整把 Key 的全局冷却，不包含模型级冷却。 */
             coolingDown: boolean;
             lastErrorCode?: number | null;
             createdAt: components["schemas"]["UtcTimestamp"];
@@ -3549,6 +3552,28 @@ export interface components {
         GwBreakdownDimension: "model" | "provider" | "routeType" | "inboundProtocol" | "upstreamProtocol" | "dept" | "key";
         /** @enum {string} */
         GwAnalyticsInterval: "HOUR" | "DAY";
+        /**
+         * @description 渠道平台类型。OPENROUTER 支持模型级 provider 路由与扩展参数；STANDARD 等其他平台默认丢弃 OpenRouter 专属参数。
+         * @enum {string}
+         */
+        GwProviderVendor: "STANDARD" | "OPENROUTER";
+        /** @description 路由目标级上游扩展参数配置（如 OpenRouter 上游 provider 路由或非支持平台的参数丢弃策略）。 */
+        GwTargetUpstreamParams: {
+            /** @description 非 OpenRouter 渠道下需主动丢弃的客户端顶层参数名列表；未配置时默认丢弃 provider/transforms/models/route。 */
+            dropClientParams?: string[];
+            openrouter?: {
+                /** @enum {string} */
+                mergePolicy?: "OVERRIDE" | "DEFAULT_IF_ABSENT";
+                provider?: {
+                    [key: string]: unknown;
+                };
+                transforms?: string[];
+            } & {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         GwProvider: {
             /** @description 渠道是否支持 OpenAI Responses API。默认启用。 */
             supportsResponsesApi?: boolean;
@@ -3557,6 +3582,7 @@ export interface components {
             id: components["schemas"]["Id"];
             name: string;
             protocol: components["schemas"]["GwProtocol"];
+            vendor?: components["schemas"]["GwProviderVendor"];
             /**
              * Format: uri
              * @description 上游 HTTP(S) 绝对基础 URL，不含凭据、查询参数或片段。兼容 OpenAI 的中转站使用 OPENAI。
@@ -3582,6 +3608,7 @@ export interface components {
             supportsResponsesApi?: boolean;
             name: string;
             protocol: components["schemas"]["GwProtocol"];
+            vendor?: components["schemas"]["GwProviderVendor"];
             /**
              * Format: uri
              * @description 上游 HTTP(S) 绝对基础 URL，不含凭据、查询参数或片段。兼容 OpenAI 的中转站使用 OPENAI。
@@ -3606,6 +3633,7 @@ export interface components {
             supportsResponsesApi?: boolean;
             name: string;
             protocol: components["schemas"]["GwProtocol"];
+            vendor?: components["schemas"]["GwProviderVendor"];
             /**
              * Format: uri
              * @description 上游 HTTP(S) 绝对基础 URL，不含凭据、查询参数或片段。兼容 OpenAI 的中转站使用 OPENAI。
@@ -3671,6 +3699,7 @@ export interface components {
             /** @description 数值越小越优先，同优先级在可用目标之间按 weight 分配。 */
             priority: number;
             upstreamPricingOverride?: components["schemas"]["GwUpstreamPricingOverride"];
+            upstreamParams?: components["schemas"]["GwTargetUpstreamParams"];
             enabled: boolean;
         };
         GwRouteTarget: {
@@ -3680,8 +3709,10 @@ export interface components {
             /** @description 数值越小越优先，同优先级在可用目标之间按 weight 分配。 */
             priority: number;
             upstreamPricingOverride?: components["schemas"]["GwUpstreamPricingOverride"];
+            upstreamParams?: components["schemas"]["GwTargetUpstreamParams"];
             enabled: boolean;
             readonly providerProtocol: components["schemas"]["GwProtocol"];
+            readonly providerVendor?: components["schemas"]["GwProviderVendor"];
         };
         /** @description 五维单价均以每百万 Token 的 USD_NANO 表示。每个 Token 最多归入一个计价维度。 CHAT 和 EMBEDDING 使用 TOKEN，五维单价必填，零价填 "0"。IMAGE 可按 PER_IMAGE 或 PER_JOB 计费，VIDEO 可按 PER_VIDEO_SECOND 或 PER_JOB 计费，均须提供 pricingConfigJson。defaultMaxTokens 用于 CHAT，其余能力域传 null。CHAT 可混用三种协议，EMBEDDING、IMAGE、VIDEO 的目标只允许 OPENAI 或 GEMINI，且对应上游端点与模型必须支持该能力。目标的 providerId 与 upstreamModel 组合须唯一。 */
         GwRouteWrite: {
@@ -4850,6 +4881,10 @@ export interface operations {
                 sort?: components["parameters"]["Sort"];
                 deptId?: components["schemas"]["Id"];
                 enabled?: boolean;
+                /** @description createdAt 下界，包含。 */
+                from?: components["schemas"]["UtcTimestamp"];
+                /** @description createdAt 上界，不包含。 */
+                to?: components["schemas"]["UtcTimestamp"];
             };
             header?: never;
             path?: never;
@@ -6220,6 +6255,8 @@ export interface operations {
                 sort?: components["parameters"]["Sort"];
                 actorUserId?: components["schemas"]["Id"];
                 module?: string;
+                /** @description action 按大小写不敏感、区分重音的包含匹配，% 与 _ 按字面字符处理；比较在 action 列局部使用 utf8mb4_0900_as_cs 排序规则，不改变表默认排序规则。 */
+                action?: string;
                 status?: components["schemas"]["AuditStatus"];
                 /** @description createdAt 下界，包含。 */
                 from?: components["schemas"]["UtcTimestamp"];
