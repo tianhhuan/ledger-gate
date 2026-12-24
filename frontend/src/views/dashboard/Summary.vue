@@ -7,12 +7,10 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { dashboardApi } from '@/api/dashboard'
-import { monitorApi } from '@/api/monitor'
-import { profileApi } from '@/api/profile'
-import type { Schema } from '@/api/types'
-import { collectPages, useAdminData } from '@/composables/useAdminData'
+import { useAdminData } from '@/composables/useAdminData'
 import { usePermission } from '@/composables/usePermission'
 import { localTime } from '@/lib/admin'
+import { browserTimeZone, toActivityViewModel } from '@/lib/dashboardActivity'
 import { navIcon } from '@/lib/navIcons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,28 +41,8 @@ const metrics = computed(() => [
   { label: '角色数量', value: summary.data.value?.roleCount, icon: Shield },
 ])
 const allAudit = computed(() => can('sys:audit:read'))
-const activity = useAdminData(allAudit, async signal => {
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date()
-    day.setHours(0, 0, 0, 0)
-    day.setDate(day.getDate() - (6 - index))
-    return day
-  })
-  const from = days[0].toISOString()
-  const rows = await collectPages<Schema<'AuditLog'>>(async page => {
-    if (allAudit.value) return monitorApi.audit({ page, pageSize: 100, from }, signal)
-    const result = await profileApi.audit({ page, pageSize: 100 }, signal)
-    if (result.items.some(row => row.createdAt < from)) return { ...result, total: (page - 1) * result.pageSize + result.items.length }
-    return result
-  })
-  const points = days.map((day, index) => ({
-    label: new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(day),
-    value: rows.filter(row => row.createdAt >= day.toISOString() &&
-      (index === days.length - 1 || row.createdAt < days[index + 1].toISOString())).length,
-  }))
-  const recent = rows.slice(0, 5)
-  return { points, recent }
-})
+const activity = useAdminData(allAudit, async signal =>
+  toActivityViewModel(await dashboardApi.activity(browserTimeZone(), signal)))
 const shortcutIcons: Record<string, string> = {
   'users/list': 'users', 'depts/list': 'building', 'roles/list': 'shield', 'dicts/list': 'book',
   'audit/logs': 'clipboard', 'monitor/sessions': 'activity', 'monitor/events': 'activity', 'configs/list': 'settings', 'menus/list': 'menu',

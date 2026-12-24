@@ -32,11 +32,11 @@ final class ContractTest {
         seededGatewayPermissions.addAll(seedCodes("V009__ai_gateway_v1_4_finops.sql", "gw"));
         assertEquals(seededGatewayPermissions, gatewayPermissions);
         assertEquals(40, gatewayPermissions.size());
-        assertEquals(160, paths.stream().mapToInt(path -> ((JsonObject) path.getValue()).size()).sum());
+        assertEquals(161, paths.stream().mapToInt(path -> ((JsonObject) path.getValue()).size()).sum());
         paths.fieldNames().removeIf(path -> path.startsWith("/api/v1/extensions/"));
         assertEquals(snapshot, contract.specification());
-        assertEquals(159, contract.operations().size());
-        assertEquals(159, contract.operations().stream().map(Contract.Operation::id).distinct().count());
+        assertEquals(160, contract.operations().size());
+        assertEquals(160, contract.operations().stream().map(Contract.Operation::id).distinct().count());
 
         JsonObject permissionSchema = snapshot.getJsonObject("components").getJsonObject("schemas").getJsonObject("Permission");
         assertEquals(PERMISSION_PATTERN.pattern(), permissionSchema.getString("pattern"));

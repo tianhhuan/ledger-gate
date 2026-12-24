@@ -240,6 +240,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取仪表盘活动趋势与近期日志
+         * @description 按指定 IANA 时区统计近 7 个本地日历日（含当天，无数据日期补零）的操作数及最近 5 条可见审计日志。具备 sys:audit:read 权限返回全量日志范围，否则仅返回当前用户自身日志。
+         */
+        get: operations["getDashboardActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -2850,6 +2870,16 @@ export interface components {
             onlineSessionCount: number;
             generatedAt: components["schemas"]["UtcTimestamp"];
         };
+        DashboardActivityBucket: {
+            date: string;
+            count: number;
+        };
+        DashboardActivity: {
+            timeZone: string;
+            buckets: components["schemas"]["DashboardActivityBucket"][];
+            recent: components["schemas"]["AuditLog"][];
+            generatedAt: components["schemas"]["UtcTimestamp"];
+        };
         OnlineSession: {
             sessionId: components["schemas"]["SessionId"];
             userId: components["schemas"]["Id"];
@@ -4865,6 +4895,32 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getDashboardActivity: {
+        parameters: {
+            query?: {
+                /** @description IANA 时区标识，例如 Asia/Shanghai 或 UTC。缺省时回退为 UTC。 */
+                tz?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardActivity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Error"];
         };
     };
