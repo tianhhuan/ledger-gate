@@ -55,8 +55,9 @@ final class GwConcurrencyLimiterTest {
             var snapshot = new GwConfigSnapshot(YearMonth.now(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
             var router = Router.router(vertx);
             router.post("/lease").handler(ctx -> {
-                limiter.withSlot(ctx, snapshot, key, "", failure -> ctx.fail(failure), () -> executed.set(true));
+                // RoutingContextImpl invokes end handlers in reverse order; register ended before withSlot so lease.close() runs first.
                 ctx.addEndHandler(ignored -> ended.complete());
+                limiter.withSlot(ctx, snapshot, key, "", failure -> ctx.fail(failure), () -> executed.set(true));
             });
             var server = await(vertx.createHttpServer().requestHandler(router).listen(0, "127.0.0.1"));
             try (var client = new Socket("127.0.0.1", server.actualPort())) {
