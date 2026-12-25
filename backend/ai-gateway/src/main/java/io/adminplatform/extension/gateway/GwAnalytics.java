@@ -226,6 +226,10 @@ final class GwAnalytics {
             if (params.get("upstreamProtocol") instanceof String upstream) filter.where("upstream_protocol=?", upstream);
             if (params.get("transcoded") instanceof Boolean transcoded) filter.where("transcoded=?", transcoded ? 1 : 0);
             if (params.get("modelCode") instanceof String model) filter.where("model_code=?", model);
+            if (Boolean.TRUE.equals(params.get("failedOnly")))
+                filter.where("(status_code >= 400 OR (error_code IS NOT NULL AND error_code <> ''))");
+            if (params.get("requestId") instanceof String requestId) filter.where("request_id=?", requestId);
+            if (params.get("traceId") instanceof String traceId) filter.where("trace_id=?", traceId);
             if (params.get("statusCode") instanceof Number status) filter.where("status_code=?", status.intValue());
             if (params.get("virtualKeyId") instanceof String keyId) filter.where("virtual_key_id=?", id(keyId, "virtualKeyId"));
             if (params.get("deptId") instanceof String deptId) filter.where("dept_id=?", id(deptId, "deptId"));
@@ -325,8 +329,16 @@ final class GwAnalytics {
                 .put("ttftMs", ttft)
                 .put("durationMs", row.getInteger("latency_ms"))
                 .put("failureCategory", failureCategory)
+                .put("errorCode", errorCode)
+                .put("failureStage", row.getColumnIndex("failure_stage") < 0 ? null : row.getString("failure_stage"))
+                .put("upstreamStatus", row.getColumnIndex("upstream_status") < 0 ? null : row.getInteger("upstream_status"))
                 .put("billedNanoUsd", Long.toString(row.getLong("billed_nano_usd")));
         if (includeCost) {
+            if (row.getColumnIndex("diagnostics_json") >= 0 && row.getValue("diagnostics_json") != null) {
+                var details = row.getJsonObject("diagnostics_json");
+                details.remove("serverSpan");
+                json.put("diagnostics", details);
+            }
             json.put("upstreamCostNanoUsd", Long.toString(row.getLong("upstream_cost_nano_usd")));
         }
         return json;

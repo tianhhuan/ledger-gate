@@ -139,6 +139,7 @@ public final class AiGatewayExtension implements AdminExtension {
                 Math.toIntExact(setting(context, "INGESTION_BATCH_SIZE", 200)),
                 setting(context, "INGESTION_FLUSH_INTERVAL_MS", 1_000),
                 Math.toIntExact(setting(context, "INGESTION_QUEUE_CAPACITY", 10_000)));
+        dataPlane.tracing = ingestion.tracing = GwTracing.create();
         gauges = () -> {
             var loadedAt = snapshots.lastLoadedAt();
             var reconcile = reconcileService.lastRun();
@@ -324,6 +325,9 @@ public final class AiGatewayExtension implements AdminExtension {
                 snapshots == null ? Future.succeededFuture() : snapshots.stop(),
                 upstream == null ? Future.succeededFuture() : upstream.close(),
                 cooldownConsumer == null ? Future.succeededFuture() : cooldownConsumer.unregister(),
-                lifecycleConsumer == null ? Future.succeededFuture() : lifecycleConsumer.unregister()).mapEmpty();
+                lifecycleConsumer == null ? Future.succeededFuture() : lifecycleConsumer.unregister())
+                .onComplete(ignored -> {
+                    if (dataPlane != null && dataPlane.tracing != null) dataPlane.tracing.stop();
+                }).mapEmpty();
     }
 }

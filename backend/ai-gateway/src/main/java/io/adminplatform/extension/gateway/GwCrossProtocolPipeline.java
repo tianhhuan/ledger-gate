@@ -32,6 +32,7 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
         try {
             call.start();
         } catch (GwProtocolException validationError) {
+            exchange.location.failure(validationError);
             exchange.error(validationError.status, validationError.code, validationError.getMessage());
             call.finished.tryComplete();
         } catch (RuntimeException failure) {
@@ -94,8 +95,13 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
                     .setAbsoluteURI(provider.baseUrl() + pathAndQuery)
                     .setConnectTimeout(provider.timeoutMs()).setIdleTimeout(provider.timeoutMs())
                     .setHeaders(GwFastPath.requestHeaders(exchange, provider));
-            firstByteTimer = exchange.ctx.vertx().setTimer(provider.timeoutMs(),
-                    id -> fail(new GwFastPath.UpstreamError(504)));
+            exchange.diagnostics.connecting();
+            exchange.location.stage = "CONNECT";
+            firstByteTimer = exchange.ctx.vertx().setTimer(provider.timeoutMs(), id -> {
+                if (finished.future().isComplete()) return;
+                exchange.location.timeout();
+                fail(new GwFastPath.UpstreamError(504));
+            });
             client.request(options).onComplete(result -> {
                 if (result.failed()) {
                     fail(result.cause());
@@ -106,6 +112,8 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
                     request.reset();
                     return;
                 }
+                exchange.diagnostics.sent();
+                exchange.location.stage = "WAIT_RESPONSE";
                 sent = System.nanoTime();
                 request.exceptionHandler(this::fail).send(body).onSuccess(this::receive).onFailure(this::fail);
             });
@@ -114,7 +122,10 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
         void receive(HttpClientResponse upstream) {
             if (finished.future().isComplete()) return;
             int status = upstream.statusCode();
+            exchange.diagnostics.headers();
+            exchange.location.received(status);
             if (GwKeyCooldownTracker.isKeyFailure(status) || status >= 500) {
+                completeAttempt();
                 if (status >= 500) fail(new GwFastPath.UpstreamError(status));
                 else GwUpstreamFailure.read(upstream, target.provider().id()).onSuccess(failure ->
                         fail(new GwFastPath.UpstreamError(status, upstream.getHeader("Retry-After"), failure)));
@@ -159,15 +170,18 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
             var encoder = GwStreamEncoder.create(exchange.protocol, exchange.isResponsesApi(),
                     exchange.model, includeUsage, geminiAltSse);
             var decoder = upstreamAdapter.newStreamDecoder(target.model());
+            exchange.parser = new GwUsageParser(target.provider().protocol(), true, false);
             var session = new StreamTranscoderSession(exchange, decoder, encoder, sent, this::cancel);
 
             upstream.pause();
             upstream.exceptionHandler(this::fail);
             upstream.handler(chunk -> {
                 if (finished.future().isComplete() || exchange.done() || chunk.length() == 0) return;
+                exchange.diagnostics.first();
                 completeAttempt();
                 upstream.pause();
-                session.acceptChunk(upstream, chunk).onComplete(res -> {
+                exchange.parser.accept(chunk);
+                transcode(() -> session.acceptChunk(upstream, chunk)).onComplete(res -> {
                     if (res.succeeded() && !finished.future().isComplete() && !exchange.done()) {
                         upstream.resume();
                     } else if (res.failed()) {
@@ -178,7 +192,11 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
             upstream.endHandler(ignored -> {
                 if (finished.future().isComplete() || exchange.done()) return;
                 completeAttempt();
-                session.finish(upstream).onComplete(res -> {
+                transcode(() -> session.finish(upstream)).onComplete(res -> {
+                    if (res.failed() && !exchange.done() && "RESPONSE_TRANSCODE".equals(exchange.location.stage)) {
+                        fail(res.cause());
+                        return;
+                    }
                     if (!exchange.done()) {
                         if (res.succeeded()) exchange.complete(200, null);
                         else exchange.complete(499, "CLIENT_DISCONNECTED");
@@ -190,12 +208,22 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
             upstream.resume();
         }
 
+        private Future<Void> transcode(java.util.function.Supplier<Future<Void>> action) {
+            try {
+                return action.get();
+            } catch (RuntimeException error) {
+                exchange.location.stage = "RESPONSE_TRANSCODE";
+                return Future.failedFuture(error);
+            }
+        }
+
         private void handleUnary(HttpClientResponse upstream) {
             Buffer body = Buffer.buffer();
             upstream.pause();
             upstream.exceptionHandler(this::fail);
             upstream.handler(chunk -> {
                 if (finished.future().isComplete() || exchange.done() || chunk.length() == 0) return;
+                exchange.diagnostics.first();
                 if (exchange.ttft == null) {
                     completeAttempt();
                     exchange.recordTtft(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent));
@@ -206,6 +234,7 @@ final class GwCrossProtocolPipeline implements CrossProtocolGatewayPipeline {
                 if (finished.future().isComplete() || exchange.done()) return;
                 completeAttempt();
                 try {
+                    exchange.location.stage = "RESPONSE_TRANSCODE";
                     JsonObject upstreamJson = body.toJsonObject();
                     JsonObject outJson = switch (exchange.type) {
                         case CHAT -> {

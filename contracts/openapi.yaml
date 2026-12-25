@@ -4450,6 +4450,15 @@ paths:
         - $ref: '#/components/parameters/GwTranscodedFilter'
         - $ref: '#/components/parameters/GwModelFilter'
         - $ref: '#/components/parameters/GwStatusCodeFilter'
+        - name: failedOnly
+          in: query
+          schema: { type: boolean }
+        - name: requestId
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: traceId
+          in: query
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
         - $ref: '#/components/parameters/GwKeyFilter'
         - $ref: '#/components/parameters/GwDeptFilter'
         - $ref: '#/components/parameters/GwProjectCodeFilter'
@@ -11786,6 +11795,46 @@ components:
         durationMs:
           type: integer
           minimum: 0
+        errorCode:
+          type: [string, 'null']
+          description: 网关内部错误码，仅用于调用流水诊断。
+        diagnostics:
+          type: object
+          additionalProperties: false
+          description: 仅全部数据权限可见。耗时单位毫秒；可选字段缺失表示未观测到。
+          required: [attempts]
+          properties:
+            authMs: { type: integer }
+            preflightMs: { type: integer }
+            beforeAttemptMs: { type: integer }
+            exceptionType: { type: string }
+            attempts:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [providerId, targetId, durationMs, action]
+                properties:
+                  providerId: { type: string }
+                  providerKeyId: { type: string }
+                  targetId: { type: string }
+                  durationMs: { type: integer }
+                  prepareMs: { type: integer }
+                  connectMs: { type: integer }
+                  headersMs: { type: integer }
+                  firstDataMs: { type: integer }
+                  transferMs: { type: integer }
+                  upstreamStatus: { type: integer }
+                  stage: { type: string }
+                  exceptionType: { type: string }
+                  errorCode: { type: string }
+                  action: { type: string }
+        failureStage:
+          type: [string, 'null']
+          description: 最终尝试的失败阶段，成功或历史记录可为空。
+        upstreamStatus:
+          type: [integer, 'null']
+          description: 失败时最终尝试实际收到的上游 HTTP 状态，未收到响应头时为空。
         failureCategory:
           anyOf:
             - $ref: '#/components/schemas/GwFailureCategory'

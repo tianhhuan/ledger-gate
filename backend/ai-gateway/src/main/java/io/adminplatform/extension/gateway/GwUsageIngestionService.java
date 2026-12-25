@@ -37,13 +37,18 @@ final class GwUsageIngestionService {
              upstream_protocol,transcoded,model_code,upstream_model,is_stream,status_code,error_code,
              input_tokens,output_tokens,reasoning_tokens,cache_read_tokens,cache_write_tokens,usage_estimated,
              billed_nano_usd,upstream_cost_nano_usd,ttft_ms,latency_ms,client_ip,created_at,provider_key_id,api_surface,
-             audio_duration_ms,input_char_count,trace_id)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             audio_duration_ms,input_char_count,trace_id,failure_stage,upstream_status,diagnostics_json,diagnostics_created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """;
+    // Keep accounting available during rolling upgrades against the V016 schema.
+    private static final String LEGACY_INSERT = INSERT_SQL
+            .replace(",failure_stage,upstream_status,diagnostics_json,diagnostics_created_at", "")
+            .replace(",?,?,?,?)", ")");
     private static final String UPDATE_LAST_USED_SQL =
             "UPDATE gw_virtual_key SET last_used_at = GREATEST(COALESCE(last_used_at, '1970-01-01 00:00:00.000'), ?) WHERE id = ?";
 
     private final Vertx vertx;
+    GwTracing tracing;
     private final Context ingestionContext;
     private final Pool pool;
     private final RedisScriptExecutor scripts;
@@ -55,6 +60,8 @@ final class GwUsageIngestionService {
     private final ArrayDeque<UsageRecordEvent> redisQueue = new ArrayDeque<>();
     private final Set<Future<?>> inFlight = ConcurrentHashMap.newKeySet();
     private MessageConsumer<JsonObject> consumer;
+    private long cleanupTimer = -1;
+    private boolean cleaning;
     private long timerId = -1L;
     private long lastFlushAtMs = System.currentTimeMillis();
     private boolean flushing;
@@ -92,6 +99,18 @@ final class GwUsageIngestionService {
             timerId = vertx.setPeriodic(flushIntervalMs, tick -> {
                 if (System.currentTimeMillis() - lastFlushAtMs >= flushIntervalMs) triggerFlush(false);
             });
+            int days = Integer.getInteger("gw.diagnostics.retentionDays", 14);
+            if (days > 0) cleanupTimer = vertx.setPeriodic(60_000, tick -> {
+                if (cleaning || stopped) return;
+                cleaning = true;
+                pool.preparedQuery("UPDATE gw_usage_log SET diagnostics_json = NULL, diagnostics_created_at = NULL " +
+                        "WHERE diagnostics_created_at < ? ORDER BY diagnostics_created_at LIMIT 5000")
+                        .execute(Tuple.of(LocalDateTime.now(ZoneOffset.UTC).minusDays(Math.min(days, 36500))))
+                        .onComplete(result -> {
+                            cleaning = false;
+                            if (result.failed()) LOG.warn("Gateway diagnostic expiry failed");
+                        });
+            });
             consumer.completion().onComplete(started);
         });
         return started.future();
@@ -101,6 +120,7 @@ final class GwUsageIngestionService {
         Promise<Void> drained = Promise.promise();
         ingestionContext.runOnContext(ignored -> {
             stopped = true;
+            if (cleanupTimer != -1) vertx.cancelTimer(cleanupTimer);
             if (timerId != -1L) {
                 vertx.cancelTimer(timerId);
                 timerId = -1L;
@@ -267,14 +287,34 @@ final class GwUsageIngestionService {
                     nonNull(event.apiSurface(), "DEFAULT"),
                     event.audioDurationMs(),
                     event.inputCharCount(),
-                    nonNull(event.traceId(), "")
+                    nonNull(event.traceId(), ""),
+                    event.failureStage(), event.upstreamStatus(), event.diagnostics(),
+                    event.diagnostics() == null ? null : created
             }));
             lastUsedByKey.merge(event.virtualKeyId(), created, (a, b) -> a.isAfter(b) ? a : b);
         }
         List<Tuple> keyTuples = new ArrayList<>(lastUsedByKey.size());
         lastUsedByKey.forEach((keyId, ts) -> keyTuples.add(Tuple.of(ts, keyId)));
 
+        var span = tracing == null ? null : tracing.batch(batch);
         return pool.preparedQuery(INSERT_SQL).executeBatch(insertTuples)
+                .recover(failure -> {
+                    if (!(failure instanceof io.vertx.mysqlclient.MySQLException mysql) || mysql.getErrorCode() != 1054)
+                        return Future.failedFuture(failure);
+                    LOG.warn("Missing gateway diagnostic columns; apply V017. Saving accounting fields only.");
+                    List<Tuple> legacy = new ArrayList<>(insertTuples.size());
+                    for (Tuple row : insertTuples) {
+                        Tuple item = Tuple.tuple();
+                        for (int i = 0; i < row.size() - 4; i++) item.addValue(row.getValue(i));
+                        legacy.add(item);
+                    }
+                    return pool.preparedQuery(LEGACY_INSERT).executeBatch(legacy);
+                })
+                .onComplete(result -> {
+                    if (span == null) return;
+                    if (result.failed()) span.setStatus(io.opentelemetry.api.trace.StatusCode.ERROR);
+                    span.end();
+                })
                 .compose(ignored -> keyTuples.isEmpty() ? Future.succeededFuture()
                         : pool.preparedQuery(UPDATE_LAST_USED_SQL).executeBatch(keyTuples).mapEmpty())
                 .compose(ignored -> postLedgerBatches(batch));

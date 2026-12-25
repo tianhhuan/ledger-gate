@@ -39,7 +39,7 @@ final class CrossModuleMigrationTest {
             await(new SchemaBaseline(env.setup).verify());
 
             env.migrateModule("demo-mod", modulesRoot);
-            assertEquals("16", env.sqlString("SELECT COUNT(*) FROM schema_migrations WHERE module='legacy'"));
+            assertEquals("17", env.sqlString("SELECT COUNT(*) FROM schema_migrations WHERE module='legacy'"));
             assertEquals("1", env.sqlString("SELECT COUNT(*) FROM schema_migrations WHERE module='demo-mod'"));
             var row = await(env.setup.preparedQuery(
                     "SELECT version, description, checksum FROM schema_migrations WHERE module = ?")

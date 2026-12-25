@@ -4,6 +4,8 @@ import { useRoute } from 'vue-router'
 import type { ColumnDef, ExpandedState } from '@tanstack/vue-table'
 import { ChevronDown, ChevronRight, Columns2, Copy, Download, Eye, Film, ImageIcon, KeyRound, MessageSquare, Play, RefreshCw, Send, Square, XCircle } from '@lucide/vue'
 import { toast } from 'vue-sonner'
+import GwAttemptTimeline from './GwAttemptTimeline.vue'
+import { failureLocation } from './failureLocation'
 import { gwApi } from '@/api/gw'
 import type { Schema } from '@/api/types'
 import { useAdminData } from '@/composables/useAdminData'
@@ -77,6 +79,9 @@ const logFilters = reactive({
   transcoded: '' as '' | 'true' | 'false',
   modelCode: '',
   statusCode: '',
+  failedOnly: false,
+  requestId: '',
+  traceId: '',
   virtualKeyId: '',
   deptId: '',
   projectCode: '',
@@ -93,6 +98,9 @@ const logQuery = computed(() => ({
   upstreamProtocol: logFilters.upstreamProtocol || undefined,
   transcoded: logFilters.transcoded === '' ? undefined : logFilters.transcoded === 'true',
   modelCode: logFilters.modelCode.trim() || undefined,
+  failedOnly: logFilters.failedOnly || undefined,
+  requestId: logFilters.requestId.trim() || undefined,
+  traceId: logFilters.traceId.trim() || undefined,
   statusCode: logFilters.statusCode.trim() ? Number(logFilters.statusCode.trim()) : undefined,
   virtualKeyId: logFilters.virtualKeyId.trim() || undefined,
   deptId: logFilters.deptId.trim() || undefined,
@@ -112,6 +120,9 @@ function resetLogFilters() {
   logFilters.transcoded = ''
   logFilters.modelCode = ''
   logFilters.statusCode = ''
+  logFilters.failedOnly = false
+  logFilters.requestId = ''
+  logFilters.traceId = ''
   logFilters.virtualKeyId = ''
   logFilters.deptId = ''
   logFilters.projectCode = ''
@@ -188,9 +199,11 @@ const logColumns = computed<ColumnDef<Schema<'GwUsageLog'>>[]>(() => [
     h('div', { class: 'flex items-center gap-1.5' }, [
       h(StatusBadge, {
         label: String(row.statusCode),
-        colorTag: row.statusCode >= 200 && row.statusCode < 300 ? 'success' : 'danger',
+        colorTag: !failureLocation(row) && row.statusCode >= 200 && row.statusCode < 300 ? 'success' : 'danger',
       }),
-      row.failureCategory ? gwBadge(row.failureCategory) : null,
+      (row.diagnostics?.attempts.length ?? 0) > 1
+        ? h('span', { class: 'text-xs text-muted-foreground' }, `重试 ${row.diagnostics!.attempts.length - 1} 次`) : null,
+      failureLocation(row) ? h('span', { class: 'text-xs text-destructive' }, failureLocation(row)) : null,
     ])),
   gwColumn('latency', 'TTFT / 总耗时', row =>
     h('span', { class: 'text-xs tabular-nums text-muted-foreground' }, `${formatMs(row.ttftMs)} / ${formatMs(row.durationMs)}`)),
@@ -1011,6 +1024,9 @@ onBeforeUnmount(() => {
             </select>
             <Input v-model="logFilters.modelCode" placeholder="模型编码" class="w-36" />
             <Input v-model="logFilters.projectCode" placeholder="项目编码" class="w-36 font-mono text-xs" />
+            <Input v-model="logFilters.requestId" aria-label="请求 ID" placeholder="请求 ID" class="w-40" />
+            <Input v-model="logFilters.traceId" aria-label="Trace ID" placeholder="Trace ID" class="w-40" />
+            <label class="flex items-center gap-2 text-xs"><input v-model="logFilters.failedOnly" type="checkbox" />仅失败（含断流）</label>
             <Input v-model="logFilters.statusCode" placeholder="状态码" class="w-24" />
           </FilterBar>
           <Button variant="outline" :disabled="logsRes.pending.value" @click="logsRes.refresh()">
@@ -1065,8 +1081,16 @@ onBeforeUnmount(() => {
                 <p>入站接口 {{ item.apiSurface === 'DEFAULT' ? '—' : item.apiSurface ?? '—' }}</p>
                 <p v-if="item.audioDurationMs != null">音频时长 {{ formatMs(item.audioDurationMs) }}</p>
                 <p v-if="item.inputCharCount != null">输入字符 {{ item.inputCharCount }} 字符</p>
-                <p class="text-muted-foreground">失败归因: {{ item.failureCategory ? gwLabel(item.failureCategory) : '无' }}</p>
               </div>
+              <div v-if="failureLocation(item)" class="space-y-1">
+                <p class="font-medium text-destructive">失败环节：{{ failureLocation(item) }}</p>
+                <p>网关 HTTP {{ item.statusCode }} · 上游 HTTP {{ item.upstreamStatus ?? '未记录' }}</p>
+                <p v-if="item.errorCode">错误码：<code>{{ item.errorCode }}</code></p>
+                <p v-if="item.failureCategory">错误分类：{{ gwLabel(item.failureCategory) }}</p>
+                <p v-if="item.diagnostics?.exceptionType">异常：{{ item.diagnostics.exceptionType }}</p>
+                <p class="text-muted-foreground">连接失败或超时无法单独判定责任方。</p>
+              </div>
+              <GwAttemptTimeline v-if="item.diagnostics" class="col-span-full" :details="item.diagnostics" />
             </div>
           </template>
           <template #footer>

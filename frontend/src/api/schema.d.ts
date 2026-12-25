@@ -4081,6 +4081,35 @@ export interface components {
             tokenUsage: components["schemas"]["GwTokenUsage"] | null;
             ttftMs: number | null;
             durationMs: number;
+            /** @description 网关内部错误码，仅用于调用流水诊断。 */
+            errorCode?: string | null;
+            /** @description 仅全部数据权限可见。耗时单位毫秒；可选字段缺失表示未观测到。 */
+            diagnostics?: {
+                authMs?: number;
+                preflightMs?: number;
+                beforeAttemptMs?: number;
+                exceptionType?: string;
+                attempts: {
+                    providerId: string;
+                    providerKeyId?: string;
+                    targetId: string;
+                    durationMs: number;
+                    prepareMs?: number;
+                    connectMs?: number;
+                    headersMs?: number;
+                    firstDataMs?: number;
+                    transferMs?: number;
+                    upstreamStatus?: number;
+                    stage?: string;
+                    exceptionType?: string;
+                    errorCode?: string;
+                    action: string;
+                }[];
+            };
+            /** @description 最终尝试的失败阶段，成功或历史记录可为空。 */
+            failureStage?: string | null;
+            /** @description 失败时最终尝试实际收到的上游 HTTP 状态，未收到响应头时为空。 */
+            upstreamStatus?: number | null;
             failureCategory: components["schemas"]["GwFailureCategory"] | null;
             /** @description 非负十进制整数字符串，单位 USD_NANO。数值范围为 0 至 9223372036854775807，服务端按 long 校验。 */
             billedNanoUsd: components["schemas"]["LedgerAmount"] & unknown;
@@ -8772,6 +8801,9 @@ export interface operations {
                 modelCode?: components["parameters"]["GwModelFilter"];
                 /** @description 按网关返回的 HTTP 状态码筛选。 */
                 statusCode?: components["parameters"]["GwStatusCodeFilter"];
+                failedOnly?: boolean;
+                requestId?: string;
+                traceId?: string;
                 /** @description 按虚拟密钥筛选。 */
                 virtualKeyId?: components["parameters"]["GwKeyFilter"];
                 /** @description 按调用归属部门筛选。 */

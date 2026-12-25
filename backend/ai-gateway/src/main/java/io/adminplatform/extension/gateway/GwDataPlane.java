@@ -20,6 +20,7 @@ final class GwDataPlane {
     private final GwExecutionEngine execution;
     private final GwConcurrencyLimiter concurrency;
     private final GwMetricsRegistry metrics;
+    GwTracing tracing;
     private final GwMediaService mediaService;
     private final GwClientIpResolver clientIps;
     private final long maxBodyBytes;
@@ -86,6 +87,11 @@ final class GwDataPlane {
         inference(router.postWithRegex("^/v1beta/models/(?<model>[^/:]+):(?<action>[a-zA-Z]+)$"), Protocol.GEMINI, null);
     }
 
+    private void registerExchange(RoutingContext ctx, GwExchange exchange) {
+        ctx.put(EXCHANGE, exchange);
+        if (tracing != null) tracing.start(exchange);
+    }
+
     private void begin(RoutingContext ctx, Protocol protocol, RouteType type) {
         metrics.begin(ctx, protocol, type);
         ctx.next();
@@ -93,7 +99,7 @@ final class GwDataPlane {
 
     private void handleSyncImageEdit(RoutingContext ctx) {
         var exchange = new GwExchange(ctx, Protocol.OPENAI, RouteType.IMAGE, null, null, null, clientIps.resolve(ctx));
-        ctx.put(EXCHANGE, exchange);
+        registerExchange(ctx, exchange);
         var snapshot = configuration.get();
         if (snapshot == null) {
             exchange.error(503, "CONFIG_UNAVAILABLE", "Gateway configuration is unavailable");
@@ -124,7 +130,7 @@ final class GwDataPlane {
             metrics.begin(ctx, protocol, routeType);
             var exchange = new GwExchange(ctx, protocol, routeType, action, ctx.pathParam("model"), apiSurface, clientIps.resolve(ctx));
             exchange.streaming = "streamGenerateContent".equals(action);
-            ctx.put(EXCHANGE, exchange);
+            registerExchange(ctx, exchange);
             if (routeType == null) {
                 exchange.error(404, "ACTION_NOT_FOUND", "Model action not found");
                 return;
@@ -157,7 +163,7 @@ final class GwDataPlane {
         endpoint.handler(ctx -> {
             metrics.begin(ctx, Protocol.OPENAI, RouteType.AUDIO_STT);
             var exchange = new GwExchange(ctx, Protocol.OPENAI, RouteType.AUDIO_STT, null, null, "AUDIO_STT", clientIps.resolve(ctx));
-            ctx.put(EXCHANGE, exchange);
+            registerExchange(ctx, exchange);
             ctx.request().pause();
             GwConfigSnapshot snapshot;
             try {
@@ -227,7 +233,12 @@ final class GwDataPlane {
 
     private boolean authorizeExchange(GwExchange exchange, GwConfigSnapshot snapshot) {
         RoutingContext ctx = exchange.ctx;
-        exchange.key = authenticate(ctx, snapshot, exchange.clientAddress, Instant.now());
+        long authStart = System.nanoTime();
+        try {
+            exchange.key = authenticate(ctx, snapshot, exchange.clientAddress, Instant.now());
+        } finally {
+            exchange.diagnostics.timing("authMs", authStart);
+        }
         if (exchange.key == null) {
             exchange.error(401, "INVALID_API_KEY", "Invalid or expired API key");
             return false;
@@ -283,7 +294,12 @@ final class GwDataPlane {
             exchange.error(403, "DEPARTMENT_NOT_AVAILABLE", "Department is unavailable");
             return;
         }
+        long checkStart = System.nanoTime();
+        exchange.diagnostics.preflight();
         limits.check(exchange.key, budget, now).onComplete(result -> {
+            exchange.diagnostics.checked(result.failed());
+            exchange.diagnostics.timing("preflightMs", checkStart);
+            if (result.failed()) exchange.location.failure(result.cause());
             if (exchange.done()) return;
             if (result.failed()) exchange.error(503, "PREFLIGHT_UNAVAILABLE", "Gateway limits are unavailable");
             else if (!"ALLOWED".equals(result.result())) exchange.error(429, result.result(), "Gateway limit exceeded");

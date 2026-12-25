@@ -33,6 +33,8 @@ final class GwExchange {
     String projectCode;
     boolean streaming;
     boolean committed;
+    final GwDiagnostics diagnostics = new GwDiagnostics();
+    final GwFailureLocation location = new GwFailureLocation();
     boolean transcoded;
     private boolean finished;
     Runnable cancel = () -> {};
@@ -113,13 +115,18 @@ final class GwExchange {
         if (finished) return;
         finished = true;
         if (parser != null) parser.finish();
-        boolean successful = status >= 200 && status < 300 && error == null;
-        if (successful) onSuccess.run();
+        boolean billableResponse = error == null && status >= 200 && status < 300;
+        if (billableResponse && streaming && type == RouteType.CHAT && parser != null) {
+            error = parser.streamError(isResponsesApi() && !transcoded);
+        }
+        var details = diagnostics.finish(location, status, error);
+        GwMetricsRegistry.outcome(ctx, status, error);
+        if (billableResponse && error == null) onSuccess.run();
         Usage usage = overrideUsage != null ? overrideUsage : (parser == null ? null : parser.usage());
         Long parsedImages = overrideImages != null ? overrideImages : (parser == null ? null : parser.images());
         String routeMode = route == null ? "TOKEN" : route.price().mode();
         boolean estimated;
-        if (!successful) {
+        if (!billableResponse) {
             estimated = false;
         } else if (type == RouteType.IMAGE) {
             estimated = parsedImages == null;
@@ -140,7 +147,7 @@ final class GwExchange {
         BigInteger cost = BigInteger.ZERO;
         boolean partialUsage = committed && (overrideUsage != null || overrideImages != null
                 || (parser != null && (parser.usage() != null || parsedImages != null)));
-        if (target != null && (successful || partialUsage)) {
+        if (target != null && (billableResponse || partialUsage)) {
             String size = spec("size");
             String quality = spec("quality");
             long durMs = audioDurationMs != null ? audioDurationMs : 0L;
@@ -157,7 +164,8 @@ final class GwExchange {
                 estimated, billed, cost, ttft, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
                 clientIp, created,
                 providerKey == null || providerKey.id() <= 0 ? null : providerKey.id(), apiSurface(),
-                audioDurationMs, inputCharCount, resolvedProjectCode, ctx.get("traceId"));
+                audioDurationMs, inputCharCount, resolvedProjectCode, ctx.get("traceId"),
+                location.failureStage(error), error == null ? null : location.upstreamStatus, details);
         ctx.vertx().eventBus().publish(UsageRecordEvent.ADDRESS, event.json());
     }
 

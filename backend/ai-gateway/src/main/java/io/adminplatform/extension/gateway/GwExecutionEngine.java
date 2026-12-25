@@ -81,7 +81,9 @@ final class GwExecutionEngine {
             }
         }
         if (selection == null) {
-            exchange.ctx.put("gw.upstreamBlockedReasons", selector.blockedReasons(targets));
+            var reasons = selector.blockedReasons(targets);
+            exchange.ctx.put("gw.upstreamBlockedReasons", reasons);
+            if (lastFailure == 0) exchange.location.blocked(reasons);
             long retryAfter = selector.rateLimitRetryAfter(targets);
             if (retryAfter > 0) exchange.ctx.response().putHeader("Retry-After", Long.toString(retryAfter));
             if (lastFailure == 0 && retryAfter > 0)
@@ -97,6 +99,8 @@ final class GwExecutionEngine {
         var target = selected.target();
         if (exchange.type == GwConfigSnapshot.RouteType.CHAT && exchange.sessionId == null
                 && target.provider().headers().containsValue(GwSessionHeaders.REQUIRED)) {
+            exchange.location.upstreamStatus = null;
+            exchange.location.exception = null;
             releaseProbe(selected);
             exchange.error(400, "session_id_required", "Session ID is required by the selected provider");
             return;
@@ -107,17 +111,21 @@ final class GwExecutionEngine {
         Future<Void> call;
         boolean useFastPath = exchange.protocol == target.provider().protocol()
                 && (!exchange.isResponsesApi() || target.provider().supportsResponsesApi());
+        exchange.location.beginAttempt(useFastPath);
+        exchange.diagnostics.begin(target.provider().id(), selected.key().id(), target.id());
         if (!useFastPath) {
             if (crossProtocol instanceof GwCrossProtocolPipeline pipeline) {
                 call = pipeline.execute(exchange, target);
             } else {
                 releaseProbe(selected);
+                exchange.location.stage = "UNKNOWN";
                 var provider = target.provider();
                 var request = new CrossProtocolGatewayPipeline.Request(exchange.ctx, exchange.protocol.name(),
                         provider.protocol().name(), provider.baseUrl(), target.model(), selected.key().apiKey(),
                         GwSessionHeaders.resolve(provider.headers(), exchange.sessionId),
                         provider.timeoutMs(), exchange.body, exchange.streaming);
                 Future.succeededFuture(request).compose(crossProtocol::execute).onComplete(result -> {
+                    if (result.failed()) exchange.location.failure(result.cause());
                     if (result.succeeded()) exchange.complete(exchange.ctx.response().getStatusCode(), null);
                     else if (result.cause() instanceof UnsupportedOperationException)
                         exchange.error(501, "CROSS_PROTOCOL_UNSUPPORTED", "Cross-protocol conversion is unavailable");
@@ -142,6 +150,7 @@ final class GwExecutionEngine {
                 releaseProbe(selected);
                 return;
             }
+            exchange.location.failure(result.cause());
             int upstreamStatus = result.cause() instanceof GwFastPath.UpstreamError error ? error.status : 502;
             boolean keyFailure = !exchange.committed && GwKeyCooldownTracker.isKeyFailure(upstreamStatus);
             if (keyFailure) {
@@ -153,8 +162,10 @@ final class GwExecutionEngine {
                     attempts.models.add(new GwKeyCooldownTracker.ModelKey(selected.key().id(), target.model()));
                 }
             } else {
-                breaker.failure(target.id());
-                sticky.invalidateTarget(target.id());
+                if (exchange.location.affectsCircuit(result.cause())) {
+                    breaker.failure(target.id());
+                    sticky.invalidateTarget(target.id());
+                } else releaseProbe(selected);
                 attempts.targets.add(target.id());
             }
             if (exchange.committed) {
@@ -163,6 +174,11 @@ final class GwExecutionEngine {
             } else {
                 if (keyFailure && ((GwFastPath.UpstreamError) result.cause()).failure.scope() == GwUpstreamFailure.Scope.KEY)
                     attempts.keys.add(selected.key().id());
+                String action = keyFailure ? "COOLDOWN" : exchange.location.affectsCircuit(result.cause())
+                        ? "CHANNEL_FAILURE" : "SKIP_TARGET";
+                String code = "UPSTREAM_HTTP".equals(exchange.location.stage)
+                        ? "UPSTREAM_HTTP_ERROR" : "ATTEMPT_FAILED";
+                exchange.diagnostics.endAttempt(exchange.location, code, action);
                 attempt(exchange, targets, attempts, fingerprint, keyFailure ? selected : null,
                         allowProbe && !selected.probe(), upstreamStatus);
             }

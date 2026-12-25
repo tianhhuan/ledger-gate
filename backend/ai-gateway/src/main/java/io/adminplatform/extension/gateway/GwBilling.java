@@ -528,7 +528,7 @@ final class GwBilling {
         long keyId = row.getLong("virtual_key_id");
         Integer httpStatus = row.getInteger("status_code");
         String errorCode = row.getString("error_code");
-        String status = (httpStatus != null && httpStatus >= 200 && httpStatus < 300)
+        String status = (httpStatus != null && httpStatus >= 200 && httpStatus < 300 && (errorCode == null || errorCode.isBlank()))
                 ? "SUCCEEDED"
                 : (errorCode != null && !errorCode.isBlank() ? errorCode : "FAILED");
 

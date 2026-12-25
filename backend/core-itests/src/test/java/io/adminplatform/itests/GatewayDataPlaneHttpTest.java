@@ -279,7 +279,10 @@ final class GatewayDataPlaneHttpTest {
         assertEquals("2024-01-01", upstream.getString("version"));
         assertEquals("test-beta", upstream.getString("beta"));
         assertNull(upstream.getString("authorization"));
-        assertTokens(usage(streaming.request()), 11, 8, 0, 4, 3);
+        var interrupted = usage(streaming.request());
+        assertTokens(interrupted, 11, 8, 0, 4, 3);
+        assertEquals(200, interrupted.getInteger("statusCode"));
+        assertEquals("STREAM_INCOMPLETE", interrupted.getString("errorCode"));
 
         var normal = post(AN, KEY, chat("an", false));
         assertEquals(200, status(normal.response()));
@@ -331,14 +334,30 @@ final class GatewayDataPlaneHttpTest {
             var result = post(OA, KEY, chat("retry", true));
             assertEquals(200, status(result.response()));
             assertEquals(OA_FIRST + OA_TAIL, result.response().body());
-            assertEquals("backup-model", usage(result.request()).getString("upstreamModel"));
+            var usage = usage(result.request());
+            assertEquals("backup-model", usage.getString("upstreamModel"));
+            var attempts = usage.getJsonObject("diagnostics").getJsonArray("attempts");
+            assertEquals(index < 2 ? 2 : 1, attempts.size());
+            if (index < 2) {
+                assertEquals(503, attempts.getJsonObject(0).getInteger("upstreamStatus"));
+                assertEquals("CHANNEL_FAILURE", attempts.getJsonObject(0).getString("action"));
+            }
+            assertEquals("SUCCESS", attempts.getJsonObject(attempts.size() - 1).getString("action"));
+            assertFalse(attempts.encode().contains(UPSTREAM_KEY));
         }
         assertEquals(2, primaryHits.get());
         assertEquals(3, backupHits.get());
 
         var timeout = post(OA, KEY, chat("silent", true));
         assertEquals(200, status(timeout.response()));
-        assertEquals("backup-model", usage(timeout.request()).getString("upstreamModel"));
+        var recovered = usage(timeout.request());
+        assertEquals("backup-model", recovered.getString("upstreamModel"));
+        var first = recovered.getJsonObject("diagnostics").getJsonArray("attempts").getJsonObject(0);
+        // The silent fixture sends real 200 headers, then stalls before the first body byte.
+        assertEquals(200, first.getInteger("upstreamStatus"));
+        assertNotEquals("UPSTREAM_HTTP_ERROR", first.getString("errorCode"));
+        assertTrue(first.containsKey("exceptionType"));
+        assertTrue(first.getLong("durationMs") > 0);
         assertError(502, "UPSTREAM_UNAVAILABLE", post(OA, KEY, chat("only-failing", false)));
     }
 

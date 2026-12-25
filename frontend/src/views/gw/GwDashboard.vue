@@ -7,6 +7,7 @@ import type { EChartsType } from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { failureLocation } from './failureLocation'
 import { gwApi } from '@/api/gw'
 import type { Schema } from '@/api/types'
 import { useAdminData } from '@/composables/useAdminData'
@@ -586,8 +587,11 @@ onDeactivated(() => {
                 </span>
                 <StatusBadge
                   :label="`HTTP ${item.data.statusCode}`"
-                  :color-tag="item.data.statusCode >= 200 && item.data.statusCode < 300 ? 'success' : 'danger'"
+                  :color-tag="!failureLocation(item.data) && item.data.statusCode >= 200 && item.data.statusCode < 300 ? 'success' : 'danger'"
                 />
+                <span v-if="failureLocation(item.data)" class="text-destructive" :title="item.data.errorCode ?? ''">
+                  {{ failureLocation(item.data) }}
+                </span>
               </div>
               <div class="flex flex-wrap items-center gap-3 text-muted-foreground tabular-nums">
                 <span v-if="item.data.tokenUsage">

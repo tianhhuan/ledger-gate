@@ -56,6 +56,8 @@ LedgerGate 是面向 JVM 的轻量级纯响应式可编程复式账本内核与�
 
 ## 按需启用 AI 网关
 
+[同步调用流水、流式中断、脱敏入口日志与 OpenTelemetry 配置](docs/gateway-diagnostics.md)
+
 根目录与部署示例默认启用 `ledger-extension`，关闭 `ai-gateway` 和 demo 扩展。使用单机快速启动时，在 `.env` 中设置 `APP_AI_GATEWAY_EXTENSION_ENABLED=true`，保持 `APP_LEDGER_EXTENSION_ENABLED=true`，并为 `GW_MASTER_KEY` 独立生成密钥（`openssl rand -base64 32`）。按第 2 步重新加载并导出 `.env` 后重启后端。使用 Compose 时，在部署环境文件中设置相同变量并重建后端服务。启用后在网关控制台配置上游、路由及 Key，单机模式的模型请求发往 `http://127.0.0.1:8080`。
 
 ## v1.6.0 路线预告

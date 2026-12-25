@@ -40,6 +40,10 @@ final class GatewayMigrationsTest {
             env.migrate(14, true);
             env.migrate(15, true);
             env.migrate(16, true);
+            env.migrate(17, true);
+            for (String field : List.of("failure_stage", "upstream_status", "diagnostics_json", "diagnostics_created_at")) {
+                assertEquals("YES", column(env, "gw_usage_log", field).getString("IS_NULLABLE"));
+            }
 
             var expected = new ArrayList<JsonObject>();
             Path root = ContractTest.root();
@@ -52,7 +56,7 @@ final class GatewayMigrationsTest {
                             .put("checksum", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))));
                 }
             }
-            assertEquals(16, expected.size());
+            assertEquals(17, expected.size());
             assertEquals(expected, history(env));
 
             // Take a snapshot after changing the seed data to ensure replay preserves operator edits.

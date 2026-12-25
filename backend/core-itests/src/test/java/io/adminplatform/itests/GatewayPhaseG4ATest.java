@@ -190,7 +190,10 @@ final class GatewayPhaseG4ATest {
                     100, 50, 10, 20, 5, false, billed, cost,
                     isZeroFailed ? null : 120L, 350L, "127.0.0.1",
                     baseTime.plusMillis(i * 10L));
-            appVertx.eventBus().publish(UsageRecordEvent.ADDRESS, event.json());
+            var body = event.json();
+            if (i == 50) body.put("diagnostics", new JsonObject().put("attempts", new JsonArray()).put("authMs", 2))
+                    .put("failureStage", "UPSTREAM_HTTP").put("upstreamStatus", 503);
+            appVertx.eventBus().publish(UsageRecordEvent.ADDRESS, body);
         }
 
         String month = CYCLE.format(baseTime);
@@ -297,6 +300,13 @@ final class GatewayPhaseG4ATest {
             assertFalse(bd.getJsonArray("items").isEmpty(), "Breakdown empty for " + dim);
             assertTrue(bd.getJsonArray("items").getJsonObject(0).containsKey("upstreamCostNanoUsd"));
         }
+
+        String failed = GW + "/usage-logs?failedOnly=true&requestId=req-g4a-50";
+        var detail = getJson("gwListUsageLogs", failed, adminToken).getJsonArray("items").getJsonObject(0);
+        assertEquals(503, detail.getInteger("upstreamStatus"));
+        assertEquals(2, detail.getJsonObject("diagnostics").getInteger("authMs"));
+        assertFalse(getJson("gwListUsageLogs", failed, selfUserToken).getJsonArray("items").getJsonObject(0).containsKey("diagnostics"));
+        assertEquals(0, getJson("gwListUsageLogs", GW + "/usage-logs?failedOnly=true&requestId=req-g4a-52", adminToken).getInteger("total"));
 
         // Usage logs pagination & filters
         JsonObject logsAll = getJson("gwListUsageLogs", GW + "/usage-logs?page=1&pageSize=10&transcoded=true", adminToken);

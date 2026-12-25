@@ -97,7 +97,13 @@ final class GwFastPath {
                     .setAbsoluteURI(provider.baseUrl() + path + forwardQuery(exchange.ctx.request().query()))
                     .setConnectTimeout(provider.timeoutMs()).setIdleTimeout(provider.timeoutMs())
                     .setHeaders(headers);
-            firstByteTimer = exchange.ctx.vertx().setTimer(provider.timeoutMs(), id -> fail(new UpstreamError(504)));
+            exchange.diagnostics.connecting();
+            exchange.location.stage = "CONNECT";
+            firstByteTimer = exchange.ctx.vertx().setTimer(provider.timeoutMs(), id -> {
+                if (finished.future().isComplete()) return;
+                exchange.location.timeout();
+                fail(new UpstreamError(504));
+            });
             client.request(options).onComplete(result -> {
                 if (result.failed()) {
                     fail(result.cause());
@@ -108,6 +114,8 @@ final class GwFastPath {
                     request.reset();
                     return;
                 }
+                exchange.diagnostics.sent();
+                exchange.location.stage = "WAIT_RESPONSE";
                 sent = System.nanoTime();
                 request.exceptionHandler(this::fail).send(body).onSuccess(this::receive).onFailure(this::fail);
             });
@@ -116,7 +124,10 @@ final class GwFastPath {
         void receive(HttpClientResponse upstream) {
             if (finished.future().isComplete()) return;
             int status = upstream.statusCode();
+            exchange.diagnostics.headers();
+            exchange.location.received(status);
             if (GwKeyCooldownTracker.isKeyFailure(status) || status >= 500) {
+                completeAttempt();
                 if (status >= 500) fail(new UpstreamError(status));
                 else GwUpstreamFailure.read(upstream, target.provider().id()).onSuccess(failure ->
                         fail(new UpstreamError(status, upstream.getHeader("Retry-After"), failure)));
@@ -157,6 +168,7 @@ final class GwFastPath {
             });
             upstream.handler(chunk -> {
                 if (finished.future().isComplete() || exchange.done() || chunk.length() == 0) return;
+                exchange.diagnostics.first();
                 if (exchange.ttft == null) {
                     completeAttempt();
                     exchange.recordTtft(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent),
@@ -277,7 +289,8 @@ final class GwFastPath {
             }
             case GEMINI -> headers.set("x-goog-api-key", exchange.providerKey.apiKey());
         }
-        return GwHttpSupport.forwardRequestContext(exchange.ctx, headers);
+        GwHttpSupport.forwardRequestContext(exchange.ctx, headers);
+        return headers.set("traceparent", exchange.diagnostics.traceparent(headers.get("traceparent")));
     }
 
     private static Set<String> stripped(MultiMap headers) {

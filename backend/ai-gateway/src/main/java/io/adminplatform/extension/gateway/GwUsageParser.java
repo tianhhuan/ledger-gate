@@ -35,8 +35,40 @@ final class GwUsageParser {
     private String eventName;
     private boolean afterCr;
     private boolean invalidJson;
+    private boolean doneMarker, completed, streamFailed, arrayClosed;
+    private int candidatesDepth;
     private long images;
     private CanonicalUsage usage;
+
+    String streamError(boolean responses) {
+        if (streamFailed) return "STREAM_ERROR";
+        if (invalidJson) return "STREAM_INCOMPLETE";
+        if (!sse && protocol == Protocol.GEMINI) return topLevelArray && arrayClosed && completed ? null : "STREAM_INCOMPLETE";
+        boolean ended = protocol == Protocol.OPENAI && !responses ? doneMarker : completed;
+        return ended ? null : "STREAM_INCOMPLETE";
+    }
+
+    private void observe(String event, JsonObject payload) {
+        if ("error".equals(event) || "response.failed".equals(event) || "response.incomplete".equals(event)
+                || payload.getValue("error") != null) streamFailed = true;
+        switch (protocol) {
+            case OPENAI -> {
+                if ("response.completed".equals(event)) completed = true;
+            }
+            case ANTHROPIC -> {
+                if ("message_stop".equals(event)) completed = true;
+            }
+            case GEMINI -> {
+                var candidates = payload.getJsonArray("candidates");
+                if (candidates != null) for (int i = 0; i < candidates.size(); i++) {
+                    String value = candidates.getJsonObject(i).getString("finishReason");
+                    if (value != null && !value.isBlank() && !"FINISH_REASON_UNSPECIFIED".equals(value)) completed = true;
+                }
+                if (payload.getValue("promptFeedback") instanceof JsonObject feedback
+                        && feedback.getValue("blockReason") != null) streamFailed = true;
+            }
+        }
+    }
 
     GwUsageParser(Protocol protocol, boolean sse, boolean imageResponse) {
         this.protocol = protocol;
@@ -85,7 +117,7 @@ final class GwUsageParser {
                 json.getNonBlockingInputFeeder().endOfInput();
                 readJson();
             } catch (IOException | RuntimeException ignored) {
-                // A truncated response can still contain a complete usage object.
+                invalidJson = true; // Keep any already parsed usage for partial billing.
             } finally {
                 closeJson();
             }
@@ -120,10 +152,14 @@ final class GwUsageParser {
     }
 
     private void finishFrame() {
-        if (!skipFrame && frame.length() > 0 && !"[DONE]".contentEquals(frame)) {
+        if (skipFrame) invalidJson = true;
+        if ("error".equals(eventName) || "response.failed".equals(eventName) || "response.incomplete".equals(eventName)) streamFailed = true;
+        if (!skipFrame && "[DONE]".contentEquals(frame)) doneMarker = true;
+        else if (!skipFrame && frame.length() > 0) {
             try {
                 JsonObject payload = new JsonObject(frame.toString());
                 String event = payload.getString("type", eventName);
+                observe(event, payload);
                 var values = switch (protocol) {
                     case GEMINI -> payload.getJsonObject("usageMetadata");
                     case ANTHROPIC -> "message_start".equals(event)
@@ -139,7 +175,7 @@ final class GwUsageParser {
                 };
                 updateUsage(values, "message_delta".equals(event));
             } catch (RuntimeException ignored) {
-                // Invalid telemetry must not prevent forwarding the original frame.
+                invalidJson = true; // Still forward the original frame.
             }
         }
         frame.setLength(0);
@@ -152,6 +188,10 @@ final class GwUsageParser {
         while ((token = json.nextToken()) != null && token != JsonToken.NOT_AVAILABLE) {
             switch (token) {
                 case START_OBJECT, START_ARRAY -> {
+                    if (protocol == Protocol.GEMINI && depth == 2 && topLevelArray) {
+                        if ("candidates".equals(json.currentName()) && token == JsonToken.START_ARRAY) candidatesDepth = depth + 1;
+                        if ("error".equals(json.currentName())) streamFailed = true;
+                    }
                     if (depth == 0) topLevelArray = token == JsonToken.START_ARRAY;
                     if (imagesDepth != 0 && depth == imagesDepth && token == JsonToken.START_OBJECT) images++;
                     String name = json.currentName();
@@ -173,6 +213,8 @@ final class GwUsageParser {
                     depth++;
                 }
                 case END_OBJECT, END_ARRAY -> {
+                    if (depth == 1 && token == JsonToken.END_ARRAY) arrayClosed = true;
+                    if (depth == candidatesDepth) candidatesDepth = 0;
                     if (usageDetails != null && depth == usageDepth + 1) usageDetails = null;
                     if (usageDepth != 0 && usageDepth == depth) {
                         updateUsage(fields, false);
@@ -183,6 +225,10 @@ final class GwUsageParser {
                         imagesDepth = 0;
                     }
                     depth--;
+                }
+                case VALUE_STRING -> {
+                    if (candidatesDepth != 0 && depth == candidatesDepth + 1 && "finishReason".equals(json.currentName())
+                            && !json.getText().isBlank() && !"FINISH_REASON_UNSPECIFIED".equals(json.getText())) completed = true;
                 }
                 case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> {
                     String name = json.currentName();

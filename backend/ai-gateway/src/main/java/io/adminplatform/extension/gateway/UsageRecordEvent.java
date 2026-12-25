@@ -12,8 +12,26 @@ public record UsageRecordEvent(String requestId, Long virtualKeyId, Long ownerUs
                                boolean usageEstimated, BigInteger billedNanoUsd, BigInteger upstreamCostNanoUsd,
                                Long ttftMs, long latencyMs, String clientIp, Instant createdAt,
                                Long providerKeyId, String apiSurface, Integer audioDurationMs, Integer inputCharCount,
-                               String projectCode, String traceId) {
+                               String projectCode, String traceId, String failureStage, Integer upstreamStatus,
+                               JsonObject diagnostics) {
     public static final String ADDRESS = "gw.usage.record";
+
+    public UsageRecordEvent(String requestId, Long virtualKeyId, Long ownerUserId, Long deptId, Long routeId,
+                               Long providerId, String routeType, String inboundProtocol, String upstreamProtocol,
+                               boolean transcoded, String modelCode, String upstreamModel, boolean isStream,
+                               int statusCode, String errorCode, long inputTokens, long outputTokens,
+                               long reasoningTokens, long cacheReadTokens, long cacheWriteTokens,
+                               boolean usageEstimated, BigInteger billedNanoUsd, BigInteger upstreamCostNanoUsd,
+                               Long ttftMs, long latencyMs, String clientIp, Instant createdAt,
+                               Long providerKeyId, String apiSurface, Integer audioDurationMs, Integer inputCharCount,
+                               String projectCode, String traceId) {
+        this(requestId, virtualKeyId, ownerUserId, deptId, routeId, providerId, routeType, inboundProtocol,
+                upstreamProtocol, transcoded, modelCode, upstreamModel, isStream, statusCode, errorCode,
+                inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens,
+                usageEstimated, billedNanoUsd, upstreamCostNanoUsd, ttftMs, latencyMs, clientIp,
+                createdAt, providerKeyId, apiSurface, audioDurationMs, inputCharCount, projectCode,
+                traceId, null, null, null);
+    }
 
     public UsageRecordEvent {
         projectCode = projectCode == null ? "" : projectCode;
@@ -63,6 +81,8 @@ public record UsageRecordEvent(String requestId, Long virtualKeyId, Long ownerUs
                 .put("ownerUserId", ownerUserId).put("deptId", deptId).put("routeId", routeId).put("providerId", providerId)
                 .put("providerKeyId", providerKeyId).put("apiSurface", apiSurface)
                 .put("audioDurationMs", audioDurationMs).put("inputCharCount", inputCharCount)
+                .put("diagnostics", diagnostics)
+                .put("failureStage", failureStage).put("upstreamStatus", upstreamStatus)
                 .put("projectCode", projectCode).put("traceId", traceId)
                 .put("routeType", routeType).put("inboundProtocol", inboundProtocol).put("upstreamProtocol", upstreamProtocol)
                 .put("transcoded", transcoded).put("modelCode", modelCode).put("upstreamModel", upstreamModel)
@@ -105,6 +125,7 @@ public record UsageRecordEvent(String requestId, Long virtualKeyId, Long ownerUs
                 Instant.parse(json.getString("createdAt")),
                 json.getLong("providerKeyId"), json.getString("apiSurface", "DEFAULT"),
                 json.getInteger("audioDurationMs"), json.getInteger("inputCharCount"),
-                json.getString("projectCode", ""), json.getString("traceId"));
+                json.getString("projectCode", ""), json.getString("traceId"),
+                json.getString("failureStage"), json.getInteger("upstreamStatus"), json.getJsonObject("diagnostics"));
     }
 }

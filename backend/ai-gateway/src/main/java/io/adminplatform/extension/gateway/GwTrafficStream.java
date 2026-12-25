@@ -196,6 +196,7 @@ final class GwTrafficStream {
         JsonObject data = new JsonObject()
                 .put("id", event.requestId())
                 .put("requestId", event.requestId())
+                .put("traceId", event.traceId() == null ? "" : event.traceId())
                 .put("occurredAt", occurredAt)
                 .put("routeType", event.routeType() == null ? "CHAT" : event.routeType())
                 .put("inboundProtocol", event.inboundProtocol() == null ? "OPENAI" : event.inboundProtocol())
@@ -211,6 +212,9 @@ final class GwTrafficStream {
                 .put("ttftMs", event.ttftMs())
                 .put("durationMs", event.latencyMs())
                 .put("failureCategory", failureCategory)
+                .put("errorCode", event.errorCode())
+                .put("failureStage", event.failureStage())
+                .put("upstreamStatus", event.upstreamStatus())
                 .put("billedNanoUsd", (event.billedNanoUsd() == null ? BigInteger.ZERO : event.billedNanoUsd()).toString());
         if (includeCost) {
             data.put("upstreamCostNanoUsd", (event.upstreamCostNanoUsd() == null ? BigInteger.ZERO : event.upstreamCostNanoUsd()).toString());

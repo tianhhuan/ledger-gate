@@ -26,6 +26,13 @@ final class GwMetricsRegistry {
     private final LongAdder[] requests = counters((ROUTES.length + 1) * PROTOCOLS.length * STATUS_CLASSES.length);
     private final LongAdder[] auth = counters(2);
     private final LongAdder[] rejections = counters(Rejection.values().length);
+    private final LongAdder[] outcomes = counters(2);
+
+    static void outcome(RoutingContext ctx, int status, String error) {
+        RequestMetrics request = ctx.get(CONTEXT_KEY);
+        if (request != null) request.registry().outcomes[status >= 200 && status < 300 && error == null ? 0 : 1].increment();
+    }
+
     final LongAdder concurrencyInflight = new LongAdder();
     private final Histogram duration = new Histogram(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60);
     private final Histogram ttft = new Histogram(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30);
@@ -130,6 +137,9 @@ final class GwMetricsRegistry {
                 }
             }
         }
+        String outcome = family(out, "inference_outcomes_total", "Logical inference results including interrupted HTTP 200 streams.", "counter");
+        sample(out, outcome, labels("result", "success"), outcomes[0].sum());
+        sample(out, outcome, labels("result", "failure"), outcomes[1].sum());
         String authName = family(out, "auth_requests_total", "Requests authenticated by virtual key slot.", "counter");
         sample(out, authName, labels("key_slot", "primary"), auth[0].sum());
         sample(out, authName, labels("key_slot", "secondary"), auth[1].sum());

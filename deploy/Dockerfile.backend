@@ -2,6 +2,7 @@
 FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY backend/ backend/
+COPY db/migrations/ db/migrations/
 RUN --mount=type=cache,target=/var/cache/maven \
     mvn -B -ntp -Dmaven.repo.local=/var/cache/maven -f backend/pom.xml -pl core-app -am -DskipTests package \
     && cp backend/core-app/target/core-app-*-all.jar /src/app.jar
